@@ -1,0 +1,212 @@
+"""
+plot_beta.py – Visualise β(t)/T(t) and S(t) curves from training logs.
+
+Generates 4-panel plots of training dynamics:
+  - Temperature T(t)
+  - S(t) = Var(D(G(z))) with τ threshold line
+  - Discriminator / Generator losses
+  - β(t) = 1/T(t) (inverse temperature)
+
+Usage (Windows PowerShell)
+--------------------------
+  # Single run
+  python Soommang_TDAN_PoC\\plot_beta.py `
+      --log_path Soommang_TDAN_PoC\\runs_ats\\training_log.json
+
+  # ATS vs Baseline comparison
+  python Soommang_TDAN_PoC\\plot_beta.py `
+      --log_path Soommang_TDAN_PoC\\runs_ats\\training_log.json `
+      --compare Soommang_TDAN_PoC\\runs_baseline\\training_log.json
+"""
+
+import argparse
+import json
+import os
+
+import matplotlib.pyplot as plt
+import numpy as np
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def load_log(path: str) -> dict:
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _smooth(values, window: int = 50):
+    """Simple moving average for noisy curves."""
+    if len(values) < window:
+        return values
+    kernel = np.ones(window) / window
+    return np.convolve(values, kernel, mode="valid").tolist()
+
+
+# ---------------------------------------------------------------------------
+# Single-run plot
+# ---------------------------------------------------------------------------
+
+def plot_single(log: dict, out_path: str | None = None):
+    """4-panel plot of T(t), S(t), losses, β(t) for one training run."""
+    steps = log["steps"]
+    gs = [s["global_step"] for s in steps]
+    T_vals = [s["T"] for s in steps]
+    S_vals = [s["S_t"] for s in steps]
+    loss_D = [s["loss_D"] for s in steps]
+    loss_G = [s["loss_G"] for s in steps]
+    tau = log["config"].get("ats_tau", 0.01)
+    mode = "ATS" if not log["config"].get("no_ats", False) else "Baseline"
+    dataset = log["config"].get("dataset", "mnist").upper()
+
+    fig, axes = plt.subplots(2, 2, figsize=(14, 10))
+    fig.suptitle(f"TDAN Training Dynamics  ({mode}, {dataset})", fontsize=14)
+
+    # Temperature T(t)
+    axes[0, 0].plot(gs, T_vals, color="tab:red", linewidth=0.5, alpha=0.4)
+    gs_sm = gs[len(gs) - len(_smooth(T_vals)):]
+    axes[0, 0].plot(gs_sm, _smooth(T_vals), color="tab:red", linewidth=1.5,
+                    label="T(t) smoothed")
+    axes[0, 0].set_title("Temperature T(t)")
+    axes[0, 0].set_xlabel("Global Step")
+    axes[0, 0].set_ylabel("T")
+    axes[0, 0].legend()
+    axes[0, 0].grid(True, alpha=0.3)
+
+    # S(t) = Var(D(G(z)))
+    axes[0, 1].plot(gs, S_vals, color="tab:blue", linewidth=0.5, alpha=0.4)
+    gs_sm = gs[len(gs) - len(_smooth(S_vals)):]
+    axes[0, 1].plot(gs_sm, _smooth(S_vals), color="tab:blue", linewidth=1.5,
+                    label="S(t) smoothed")
+    axes[0, 1].axhline(y=tau, color="red", linestyle="--", alpha=0.7,
+                        label=f"τ = {tau}")
+    axes[0, 1].set_title("S(t) = Var(D(G(z)))")
+    axes[0, 1].set_xlabel("Global Step")
+    axes[0, 1].set_ylabel("S(t)")
+    axes[0, 1].legend()
+    axes[0, 1].grid(True, alpha=0.3)
+
+    # Losses
+    axes[1, 0].plot(gs, loss_D, color="tab:orange", linewidth=0.3, alpha=0.3)
+    axes[1, 0].plot(gs, loss_G, color="tab:green", linewidth=0.3, alpha=0.3)
+    gs_sm_d = gs[len(gs) - len(_smooth(loss_D)):]
+    gs_sm_g = gs[len(gs) - len(_smooth(loss_G)):]
+    axes[1, 0].plot(gs_sm_d, _smooth(loss_D), color="tab:orange", linewidth=1.5,
+                    label="D loss")
+    axes[1, 0].plot(gs_sm_g, _smooth(loss_G), color="tab:green", linewidth=1.5,
+                    label="G loss")
+    axes[1, 0].set_title("Losses")
+    axes[1, 0].set_xlabel("Global Step")
+    axes[1, 0].set_ylabel("Loss")
+    axes[1, 0].legend()
+    axes[1, 0].grid(True, alpha=0.3)
+
+    # β(t) = 1/T(t)
+    beta_vals = [1.0 / t if t > 0 else 0 for t in T_vals]
+    axes[1, 1].plot(gs, beta_vals, color="tab:purple", linewidth=0.5, alpha=0.4)
+    gs_sm = gs[len(gs) - len(_smooth(beta_vals)):]
+    axes[1, 1].plot(gs_sm, _smooth(beta_vals), color="tab:purple", linewidth=1.5,
+                    label="β(t) smoothed")
+    axes[1, 1].set_title("β(t) = 1/T(t)  (Inverse Temperature)")
+    axes[1, 1].set_xlabel("Global Step")
+    axes[1, 1].set_ylabel("β")
+    axes[1, 1].legend()
+    axes[1, 1].grid(True, alpha=0.3)
+
+    plt.tight_layout()
+    if out_path:
+        plt.savefig(out_path, dpi=150, bbox_inches="tight")
+        print(f"[plot_beta] Saved → {out_path}")
+    else:
+        plt.show()
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------------------
+# Comparison plot (ATS vs Baseline)
+# ---------------------------------------------------------------------------
+
+def plot_comparison(log_ats: dict, log_baseline: dict,
+                    out_path: str | None = None):
+    """Side-by-side comparison of ATS vs Baseline training dynamics."""
+    fig, axes = plt.subplots(2, 2, figsize=(14, 10))
+    dataset = log_ats["config"].get("dataset", "mnist").upper()
+    fig.suptitle(f"ATS vs Baseline Comparison  ({dataset})", fontsize=14)
+
+    pairs = [
+        (log_ats, "ATS", "tab:red"),
+        (log_baseline, "Baseline", "tab:blue"),
+    ]
+
+    for log, label, color in pairs:
+        steps = log["steps"]
+        gs = [s["global_step"] for s in steps]
+        T_vals = [s["T"] for s in steps]
+        S_vals = [s["S_t"] for s in steps]
+        loss_D = [s["loss_D"] for s in steps]
+        loss_G = [s["loss_G"] for s in steps]
+
+        gs_sm = gs[len(gs) - len(_smooth(T_vals)):]
+        axes[0, 0].plot(gs_sm, _smooth(T_vals), color=color, linewidth=1.5,
+                        label=f"{label}", alpha=0.9)
+
+        gs_sm = gs[len(gs) - len(_smooth(S_vals)):]
+        axes[0, 1].plot(gs_sm, _smooth(S_vals), color=color, linewidth=1.5,
+                        label=f"{label}", alpha=0.9)
+
+        gs_sm = gs[len(gs) - len(_smooth(loss_D)):]
+        axes[1, 0].plot(gs_sm, _smooth(loss_D), color=color, linewidth=1.5,
+                        label=f"{label} D", alpha=0.9)
+
+        gs_sm = gs[len(gs) - len(_smooth(loss_G)):]
+        axes[1, 1].plot(gs_sm, _smooth(loss_G), color=color, linewidth=1.2,
+                        label=f"{label} G", alpha=0.9)
+
+    tau = log_ats["config"].get("ats_tau", 0.01)
+    axes[0, 1].axhline(y=tau, color="gray", linestyle="--", alpha=0.5,
+                        label=f"τ = {tau}")
+
+    titles = ["Temperature T(t)", "S(t) = Var(D(G(z)))",
+              "Discriminator Loss", "Generator Loss"]
+    for ax, title in zip(axes.flat, titles):
+        ax.set_title(title)
+        ax.legend()
+        ax.grid(True, alpha=0.3)
+        ax.set_xlabel("Global Step")
+
+    plt.tight_layout()
+    if out_path:
+        plt.savefig(out_path, dpi=150, bbox_inches="tight")
+        print(f"[plot_beta] Saved → {out_path}")
+    else:
+        plt.show()
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Plot TDAN training dynamics from training_log.json")
+    parser.add_argument("--log_path", type=str, required=True,
+                        help="Path to training_log.json (ATS run)")
+    parser.add_argument("--compare", type=str, default=None,
+                        help="Path to baseline training_log.json for comparison")
+    parser.add_argument("--out", type=str, default=None,
+                        help="Output image path (if omitted, auto-named)")
+    args = parser.parse_args()
+
+    log = load_log(args.log_path)
+
+    if args.compare:
+        log_baseline = load_log(args.compare)
+        out = args.out or os.path.join(SCRIPT_DIR, "comparison.png")
+        plot_comparison(log, log_baseline, out)
+    else:
+        out = args.out or os.path.join(SCRIPT_DIR, "training_dynamics.png")
+        plot_single(log, out)
+
+
+if __name__ == "__main__":
+    main()
