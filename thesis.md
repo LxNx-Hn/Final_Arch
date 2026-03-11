@@ -9,7 +9,7 @@ This paper proposes an **Adaptive Temperature Scaling (ATS)** mechanism to addre
 
 The design motivation originates from the label smoothing technique of Salimans et al. (2016). However, when formalising the approach mathematically, we discovered post-hoc that scaling logits by $1/T$ is mathematically equivalent to the **Boltzmann distribution** from statistical mechanics. This further revealed that monitoring the variance of discriminator outputs is theoretically grounded in the **Fluctuation-Response Theorem**. In other words, the thermodynamic framework was not the starting point of this design — it was discovered after the fact as a theoretical justification for an already-working mechanism.
 
-This report describes the process chronologically: GAN instability background, comparison with eight prior works, ATS mechanism details, and experimental design. Experimental results are pending and marked as `[TBD]`.
+This report describes the process chronologically: GAN instability background, comparison with nine prior works, ATS mechanism details, and experimental design. Experimental results are pending and marked as `[TBD]`.
 
 ---
 
@@ -197,7 +197,7 @@ A collapsed generator produces packs of identical images, which are easy to iden
 
 ### 2.7 Diffusion-GAN — Noise Augmentation for Distribution Overlap
 
-**Wang, Zheng, He, Chen & Zhou (arXiv 2022), "Diffusion-GAN: Training GANs with Diffusion"**
+**Wang, Zheng, He, Chen & Zhou (ICLR 2023), "Diffusion-GAN: Training GANs with Diffusion"**
 
 **Problem addressed:** GAN training instability caused by the disjoint supports of the real and generated distributions. When $p_{data}$ and $p_G$ overlap little, the discriminator trivially separates them, producing vanishing gradients for the generator.
 
@@ -784,7 +784,7 @@ python run_experiments.py --epochs 20
 6. Mescheder, L., Geiger, A., & Nowozin, S. (2018). Which training methods for GANs do actually converge? *ICML*, 80, 3481–3490.
 7. Lin, Z. et al. (2018). PacGAN: The power of two samples in generative adversarial networks. *NeurIPS*, 31.
 8. Xiao, Z., Kreis, K., & Vahdat, A. (2022). Tackling the generative learning trilemma with denoising diffusion GANs. *ICLR*.
-9. Wang, Z., Zheng, H., He, P., Chen, W., & Zhou, M. (2022). Diffusion-GAN: Training GANs with diffusion. *arXiv*:2206.02262.
+9. Wang, Z., Zheng, H., He, P., Chen, W., & Zhou, M. (2022). Diffusion-GAN: Training GANs with diffusion. In *International Conference on Learning Representations (ICLR)*, 2023. arXiv:2206.02262.
 10. Luo, Y., & Yang, Z. (2024). DynGAN: Solving mode collapse in GANs with dynamic clustering. *IEEE TPAMI*. DOI: 10.1109/TPAMI.2024.3367532.
 11. Radford, A., Metz, L., & Chintala, S. (2015). Unsupervised representation learning with deep convolutional generative adversarial networks. *arXiv*:1511.06434.
 

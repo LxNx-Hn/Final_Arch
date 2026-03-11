@@ -287,7 +287,7 @@ k 값 설정이 추가 하이퍼파라미터
 
 ## 2-7. Diffusion-GAN — 노이즈 어그멘테이션으로 분포 겹치기
 
-**Wang et al. 2022, "Diffusion-GAN: Training GANs with Diffusion"**
+**Wang et al. (ICLR 2023), "Diffusion-GAN: Training GANs with Diffusion"**
 
 GAN 학습 불안정의 근본 원인은 진짜 이미지 분포와 가짜 이미지 분포가 처음에 거의 겹치지 않아 Discriminator가 너무 쉽게 두 분포를 구별한다는 점이다. **Diffusion-GAN (Wang et al., 2022)**은 이를 해결하기 위해 학습 중 진짜 이미지와 가짜 이미지 모두에 Diffusion 과정의 노이즈를 추가하는 방식을 제안했다:
 
