@@ -641,7 +641,7 @@ ATS가 모니터링하는 $S(t)$는 동시에:
 
 ### 유사 연구
 - Xiao, Z. et al. (2022). "Tackling the Generative Learning Trilemma with Denoising Diffusion GANs." *ICLR*. — DDGAN
-- Wang, Z. et al. (2023). "Diffusion-GAN: Training GANs with Diffusion." *ICLR*. — Diffusion-GAN
+- Wang, Z. et al. (2022). "Diffusion-GAN: Training GANs with Diffusion." *arXiv*:2206.02262. — Diffusion-GAN
 - Luo, Y. & Yang, Z. (2024). "DynGAN: Solving Mode Collapse in GANs with Dynamic Clustering." *IEEE TPAMI*. — DynGAN, 가장 유사한 선행 연구
 
 ---
