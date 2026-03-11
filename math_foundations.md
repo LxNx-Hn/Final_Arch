@@ -191,7 +191,10 @@ GAN 학습에서 우리가 동시에 원하는 두 가지:
 
 ### 4.2 자유 에너지의 정의
 
-$$F(\beta) = U(\beta) - T \cdot H(\beta)$$
+$$F(\beta) = U(\beta) - \frac{1}{\beta} \cdot H(\beta)$$
+
+<!-- 수정: T = 1/β이므로, F(β)처럼 β로 파라미터화한 식에서는 T 대신 1/β로 써야 일관성이 있다.
+     F = U - TS (열역학 표준식)에서 S = H, T = 1/β를 대입하면 F(β) = U(β) - (1/β)·H(β)가 된다. -->
 
 각 항의 의미:
 
@@ -254,9 +257,11 @@ ATS는 $S(t) = \text{Var}(D(G(z)))$를 모니터링한다. 자연스러운 질�
 
 ### 5.2 정리 (에너지 요동-응답 관계)
 
-> **정리.** Boltzmann 분포 $p_\beta$에서, 자유 에너지의 $\beta$에 대한 2차 미분은 에너지의 분산과 같다:
+> **정리.** Boltzmann 분포 $p_\beta$에서, 자유 에너지의 $\beta$에 대한 2차 미분은 에너지 분산의 음수와 같다:
 >
-> $$\frac{\partial^2}{\partial \beta^2}\left(\beta F(\beta)\right) = \text{Var}_{p_\beta}[E(x)]$$
+> $$\frac{\partial^2}{\partial \beta^2}\left(\beta F(\beta)\right) = -\text{Var}_{p_\beta}[E(x)]$$
+>
+> <!-- 수정: 부호 오류. βF(β) = -ln Z이므로, 2차 미분 = ∂U/∂β = -Var[E(x)] (음수). 이후 §5.3 증명과 일치시킴. -->
 >
 > 또는 동치적으로:
 >
