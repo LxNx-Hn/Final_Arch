@@ -14,7 +14,7 @@ date: 2026-03-11
 
 설계 동기는 Salimans et al. (2016)의 레이블 스무딩(Label Smoothing)에서 출발하였으나, 이를 수식으로 정리하는 과정에서 통계역학의 **볼츠만 분포(Boltzmann Distribution)**와 수학적으로 동일한 형태임을 사후에 발견하였다. 이로부터 분산 모니터링이 **요동-응답 정리(Fluctuation-Response Theorem)**와 이론적으로 동치임도 밝혀졌다. 즉, 이 연구에서 열역학 개념은 최초 설계의 출발점이 아니라, 이미 설계된 방법의 이론적 정당화로서 사후에 발견된 것이다.
 
-본 보고서는 이 과정을 시간 순서대로 서술하며, 기존 8편의 선행연구와의 비교, ATS 메커니즘의 상세 설명, 실험 설계를 포함한다. 실험 결과는 현재 진행 중이며 `[TBD]`로 표기한다.
+본 보고서는 이 과정을 시간 순서대로 서술하며, 기존 9편의 선행연구와의 비교, ATS 메커니즘의 상세 설명, 실험 설계를 포함한다. 실험 결과는 현재 진행 중이며 `[TBD]`로 표기한다.
 
 ---
 
@@ -384,7 +384,7 @@ ATS:    판별자 구조 변경 없음
 
 ### 2.7 Diffusion-GAN — 노이즈 어그멘테이션으로 분포 겹치기
 
-**Wang et al. (arXiv 2022), "Diffusion-GAN: Training GANs with Diffusion"**
+**Wang et al. (ICLR 2023), "Diffusion-GAN: Training GANs with Diffusion"**
 
 #### 왜 나왔는가
 
@@ -1150,7 +1150,7 @@ $S(t) = \text{Var}[D(G(z))]$는 복잡한 학습 상태를 하나의 스칼라�
 
 8. Xiao, Z., Kreis, K., & Vahdat, A. (2022). Tackling the generative learning trilemma with denoising diffusion GANs. *International Conference on Learning Representations* (ICLR).
 
-9. Wang, Z., Zheng, H., He, P., Chen, W., & Zhou, M. (2022). Diffusion-GAN: Training GANs with diffusion. *arXiv preprint* arXiv:2206.02262.
+9. Wang, Z., Zheng, H., He, P., Chen, W., & Zhou, M. (2022). Diffusion-GAN: Training GANs with diffusion. In *International Conference on Learning Representations (ICLR)*, 2023. arXiv:2206.02262.
 
 10. Luo, Y., & Yang, Z. (2024). DynGAN: Solving mode collapse in GANs with dynamic clustering. *IEEE Transactions on Pattern Analysis and Machine Intelligence* (TPAMI). DOI: 10.1109/TPAMI.2024.3367532.
 
