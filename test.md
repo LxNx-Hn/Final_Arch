@@ -382,7 +382,54 @@ ATS:    판별자 구조 변경 없음
 
 ---
 
-### 2.7 DDGAN — Denoising Diffusion GANs
+### 2.7 Diffusion-GAN — 노이즈 어그멘테이션으로 분포 겹치기
+
+**Wang et al. (arXiv 2022), "Diffusion-GAN: Training GANs with Diffusion"**
+
+#### 왜 나왔는가
+
+GAN 학습 불안정의 근본 원인 중 하나는 초기 학습 시 진짜 데이터 분포 $p_{data}$와 생성자 분포 $p_G$가 거의 겹치지 않는다는 점이다. 이 경우 판별자가 두 분포를 너무 쉽게 구별하여 gradient가 소실된다.
+
+#### 핵심 아이디어
+
+학습 중 진짜 이미지와 가짜 이미지 모두에 Diffusion 과정의 노이즈를 추가하여 두 분포를 인위적으로 겹치게 만든다:
+
+$$x_t = \sqrt{\bar{\alpha}_t} \cdot x + \sqrt{1-\bar{\alpha}_t} \cdot \varepsilon, \quad \varepsilon \sim \mathcal{N}(0, I)$$
+
+판별자는 원본 이미지가 아니라 노이즈가 추가된 이미지 $x_t$를 보게 되며, 초기에는 노이즈가 많아 두 분포가 많이 겹치고 학습이 진행될수록 노이즈가 줄어든다. 이를 통해 판별자의 gradient 소실을 방지한다.
+
+#### 장점과 한계
+
+| 장점 | 한계 |
+|------|------|
+| 아키텍처 변경 없이 학습 안정화 | 노이즈 스케줄 하이퍼파라미터 추가 |
+| 판별자 gradient 소실 방지 | 각 스텝에서 노이즈 추가 연산 비용 |
+| 어떤 GAN에도 원칙적으로 적용 가능 | $\bar{\alpha}_t$ 스케줄 설계 필요 |
+
+#### ATS와의 관계
+
+```
+공통점:
+  - 둘 다 기존 GAN 아키텍처를 변경하지 않음
+  - 둘 다 학습 안정화(판별자 "확신 완화")가 목표
+  - 둘 다 판별자의 난이도를 조절하는 방식
+
+차이점:
+  Diffusion-GAN: 입력 이미지에 노이즈를 추가 (데이터 레벨 개입)
+                 → 노이즈 스케줄 하이퍼파라미터 추가 필요
+                 → 각 스텝 추가 계산 비용 발생
+
+  ATS:           logit을 T로 나눔 (손실 함수 레벨 개입)
+                 → T 하나만 추가
+                 → 추가 계산 비용 거의 없음
+                 → 어떤 GAN에도 즉시 한 줄로 적용 가능
+```
+
+두 방법 모두 "아키텍처 유지"라는 점에서 방향이 유사하나, Diffusion-GAN은 입력 데이터에 개입하고 ATS는 손실 함수 계산에만 개입한다는 점에서 구별된다.
+
+---
+
+### 2.8 DDGAN — Denoising Diffusion GANs
 
 **Xiao et al. (ICLR 2022), "Tackling the Generative Learning Trilemma with Denoising Diffusion GANs"**
 
@@ -430,7 +477,7 @@ ATS:   기존 DCGAN 구조 그대로
 
 ---
 
-### 2.8 DynGAN — 동적 클러스터링 (가장 유사한 선행연구)
+### 2.9 DynGAN — 동적 클러스터링 (가장 유사한 선행연구)
 
 **Luo & Yang (IEEE TPAMI 2024), "DynGAN: Solving Mode Collapse in GANs with Dynamic Clustering"**
 
@@ -474,9 +521,9 @@ ATS:   기존 DCGAN 구조 그대로
 
 ---
 
-### 2.9 기존 방법들의 공통 패턴과 한계 요약
+### 2.10 기존 방법들의 공통 패턴과 한계 요약
 
-지금까지 본 8개 논문을 방법론적으로 분류하면:
+지금까지 본 9개 논문을 방법론적으로 분류하면:
 
 | 분류 | 방법 | 개입 위치 |
 |------|------|-----------|
@@ -484,13 +531,14 @@ ATS:   기존 DCGAN 구조 그대로
 | 가중치 제약 | Spectral Normalization | 판별자 가중치 |
 | 출력 소프트닝 | Label Smoothing | 판별자 타겟 레이블 (고정) |
 | 구조 변경 | PacGAN, DDGAN | 판별자/생성자 아키텍처 |
+| 노이즈 어그멘테이션 | Diffusion-GAN | 입력 이미지 (노이즈 추가) |
 | 데이터 재구성 | DynGAN | 학습 데이터 분배 |
 | **동적 logit 스케일링** | **ATS (이 연구)** | **생성자 손실 입력 (동적)** |
 
 공통 한계:
 - 구조 변경이 필요하거나 (PacGAN, DDGAN)
 - 판별자 내부에 개입하거나 (WGAN, WGAN-GP, SN)
-- 고정된 하이퍼파라미터로 적용되거나 (Label Smoothing)
+- 고정되거나 추가 하이퍼파라미터가 필요하거나 (Label Smoothing, Diffusion-GAN)
 - 학습 상태에 동적으로 반응하지 않음
 
 ---
@@ -1102,9 +1150,11 @@ $S(t) = \text{Var}[D(G(z))]$는 복잡한 학습 상태를 하나의 스칼라�
 
 8. Xiao, Z., Kreis, K., & Vahdat, A. (2022). Tackling the generative learning trilemma with denoising diffusion GANs. *International Conference on Learning Representations* (ICLR).
 
-9. Luo, Y., & Yang, Z. (2024). DynGAN: Solving mode collapse in GANs with dynamic clustering. *IEEE Transactions on Pattern Analysis and Machine Intelligence* (TPAMI). DOI: 10.1109/TPAMI.2024.3367532.
+9. Wang, Z., Zheng, H., He, P., Chen, W., & Zhou, M. (2022). Diffusion-GAN: Training GANs with diffusion. *arXiv preprint* arXiv:2206.02262.
 
-10. Radford, A., Metz, L., & Chintala, S. (2015). Unsupervised representation learning with deep convolutional generative adversarial networks. *arXiv preprint* arXiv:1511.06434.
+10. Luo, Y., & Yang, Z. (2024). DynGAN: Solving mode collapse in GANs with dynamic clustering. *IEEE Transactions on Pattern Analysis and Machine Intelligence* (TPAMI). DOI: 10.1109/TPAMI.2024.3367532.
+
+11. Radford, A., Metz, L., & Chintala, S. (2015). Unsupervised representation learning with deep convolutional generative adversarial networks. *arXiv preprint* arXiv:1511.06434.
 
 ---
 

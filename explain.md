@@ -285,7 +285,34 @@ k 값 설정이 추가 하이퍼파라미터
 
 ---
 
-## 2-7. DDGAN — 다른 방향의 해결
+## 2-7. Diffusion-GAN — 노이즈 어그멘테이션으로 분포 겹치기
+
+**Wang et al. 2022, "Diffusion-GAN: Training GANs with Diffusion"**
+
+GAN 학습 불안정의 근본 원인은 진짜 이미지 분포와 가짜 이미지 분포가 처음에 거의 겹치지 않아 Discriminator가 너무 쉽게 두 분포를 구별한다는 점이다. **Diffusion-GAN (Wang et al., 2022)**은 이를 해결하기 위해 학습 중 진짜 이미지와 가짜 이미지 모두에 Diffusion 과정의 노이즈를 추가하는 방식을 제안했다:
+
+$$x_t = \sqrt{\bar{\alpha}_t} \cdot x + \sqrt{1-\bar{\alpha}_t} \cdot \varepsilon, \quad \varepsilon \sim \mathcal{N}(0, I)$$
+
+Discriminator는 이 노이즈가 낀 이미지를 보게 되므로 두 분포가 인위적으로 겹쳐지고, gradient 소실이 방지된다.
+
+```
+공통점(ATS와):
+  - 기존 아키텍처를 변경하지 않음
+  - 학습 안정화가 목표
+
+차이점(ATS와):
+  Diffusion-GAN: 입력 이미지에 노이즈를 추가 (데이터 레벨 개입)
+                 → 노이즈 스케줄 하이퍼파라미터 추가 필요
+                 → 추가 계산 비용 발생
+
+  ATS:           logit을 T로 나눔 (loss 레벨 개입)
+                 → T 하나만 추가
+                 → 추가 계산 비용 거의 없음
+```
+
+---
+
+## 2-8. DDGAN — 다른 방향의 해결
 
 **Xiao et al. 2022, "Tackling the Generative Learning Trilemma with Denoising Diffusion GANs"**
 

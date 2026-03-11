@@ -195,7 +195,35 @@ A collapsed generator produces packs of identical images, which are easy to iden
 
 ---
 
-### 2.7 DDGAN — Denoising Diffusion GANs
+### 2.7 Diffusion-GAN — Noise Augmentation for Distribution Overlap
+
+**Wang, Zheng, He, Chen & Zhou (arXiv 2022), "Diffusion-GAN: Training GANs with Diffusion"**
+
+**Problem addressed:** GAN training instability caused by the disjoint supports of the real and generated distributions. When $p_{data}$ and $p_G$ overlap little, the discriminator trivially separates them, producing vanishing gradients for the generator.
+
+**Key idea:** Apply a forward diffusion noising process to both real and generated images before feeding them to the discriminator:
+
+$$x_t = \sqrt{\bar{\alpha}_t} \cdot x + \sqrt{1-\bar{\alpha}_t} \cdot \varepsilon, \quad \varepsilon \sim \mathcal{N}(0, I)$$
+
+At high noise levels the two distributions overlap significantly, providing useful gradient signal. The noise magnitude is annealed during training so the discriminator gradually sees cleaner images.
+
+**Limitation:** Requires designing a noise schedule (additional hyperparameter $\bar{\alpha}_t$); adds per-step noising computation to every training iteration.
+
+**Relation to ATS:**
+
+| Dimension | Diffusion-GAN | ATS |
+|-----------|---------------|-----|
+| Architecture change | None | None |
+| Intervention level | Input data (noising) | Loss function (logit scaling) |
+| Additional hyperparameters | Noise schedule $\bar{\alpha}_t$ | Single scalar $T$ |
+| Extra compute | Yes (noising step) | Negligible |
+| Goal | Soften discriminator confidence | Soften discriminator confidence |
+
+Both methods share the same high-level objective — preventing the discriminator from becoming too confident — and neither requires structural modification of the GAN. The key difference is *where* they intervene: Diffusion-GAN operates at the data level, while ATS operates at the loss level with near-zero overhead.
+
+---
+
+### 2.8 DDGAN — Denoising Diffusion GANs
 
 **Xiao, Kreis & Vahdat (ICLR 2022)**
 
@@ -213,7 +241,7 @@ Achieves diffusion-level quality and diversity at GAN-level speed.
 
 ---
 
-### 2.8 DynGAN — Closest Prior Work
+### 2.9 DynGAN — Closest Prior Work
 
 **Luo & Yang (IEEE TPAMI 2024)**
 
@@ -240,7 +268,7 @@ Both methods monitor discriminator outputs to detect mode collapse; the critical
 
 ---
 
-### 2.9 Summary: Common Pattern and Gap
+### 2.10 Summary: Common Pattern and Gap
 
 | Category | Method | Intervention Point |
 |----------|--------|--------------------|
@@ -248,6 +276,7 @@ Both methods monitor discriminator outputs to detect mode collapse; the critical
 | Weight constraint | Spectral Norm | Discriminator weights |
 | Output softening | Label Smoothing | Target labels (fixed) |
 | Architecture change | PacGAN, DDGAN | D/G architecture |
+| Noise augmentation | Diffusion-GAN | Input data (noising) |
 | Data restructuring | DynGAN | Training data distribution |
 | **Dynamic logit scaling** | **ATS (this work)** | **Generator loss input (adaptive)** |
 
@@ -755,8 +784,9 @@ python run_experiments.py --epochs 20
 6. Mescheder, L., Geiger, A., & Nowozin, S. (2018). Which training methods for GANs do actually converge? *ICML*, 80, 3481–3490.
 7. Lin, Z. et al. (2018). PacGAN: The power of two samples in generative adversarial networks. *NeurIPS*, 31.
 8. Xiao, Z., Kreis, K., & Vahdat, A. (2022). Tackling the generative learning trilemma with denoising diffusion GANs. *ICLR*.
-9. Luo, Y., & Yang, Z. (2024). DynGAN: Solving mode collapse in GANs with dynamic clustering. *IEEE TPAMI*. DOI: 10.1109/TPAMI.2024.3367532.
-10. Radford, A., Metz, L., & Chintala, S. (2015). Unsupervised representation learning with deep convolutional generative adversarial networks. *arXiv*:1511.06434.
+9. Wang, Z., Zheng, H., He, P., Chen, W., & Zhou, M. (2022). Diffusion-GAN: Training GANs with diffusion. *arXiv*:2206.02262.
+10. Luo, Y., & Yang, Z. (2024). DynGAN: Solving mode collapse in GANs with dynamic clustering. *IEEE TPAMI*. DOI: 10.1109/TPAMI.2024.3367532.
+11. Radford, A., Metz, L., & Chintala, S. (2015). Unsupervised representation learning with deep convolutional generative adversarial networks. *arXiv*:1511.06434.
 
 ---
 
