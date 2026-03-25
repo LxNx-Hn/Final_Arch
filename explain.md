@@ -417,13 +417,20 @@ T가 크면 확신 줄어들고, T가 작으면 확신 강해짐.
 
 $$S(t) = \text{Var}[D(G(z))]$$
 
+절대값 그대로 쓰면 데이터셋/모델마다 스케일이 달라서,
+최근 평균 대비 얼마나 떨어졌는지로 보는 게 더 안정적이야:
+
+$$\bar{S}(t) = 0.95\,\bar{S}(t-1) + 0.05\,S(t)$$
+
+$$S_{\text{norm}}(t)=\frac{S(t)}{\bar{S}(t)}$$
+
 이 값을 모니터링하면 모드 붕괴를 감지할 수 있어.
 
 **업데이트 규칙:**
 
 ```
-S(t) < τ 가 k번 연속으로 관찰되면:
-    T = T × 1.05  (재가열: 확신 줄이기)
+S_norm(t) < τ 가 k번 연속으로 관찰되면:
+  T = T × 1.3   (재가열: 확신 줄이기)
 
 그 외:
     T = T × 0.99  (냉각: 수렴 유도)
@@ -517,6 +524,8 @@ Discriminator D:
 
 ATS Controller:
   매 스텝마다 S(t) = Var[D(G(z))] 계산
+  → S̄(t) = EMA(S(t))
+  → S_norm(t) = S(t)/S̄(t)
   → T 업데이트
   → Generator loss 계산 시 logit / T 적용
 ```
@@ -530,8 +539,9 @@ ATS Controller:
 loss_D = BCE(D(진짜), 1) + BCE(D(가짜), 0)
 
 # G 학습 (T 적용)
-S_t = Var(D(G(z)))        # 분산 측정
-T = ATS.update(S_t)        # T 업데이트
+S_t = Var(D(G(z)))                # 분산 측정
+S_norm = S_t / S_bar              # EMA로 정규화
+T = ATS.update(S_norm)            # T 업데이트
 loss_G = BCE(D(G(z)) / T, 1)  # T로 나눠서 loss 계산
 ```
 
@@ -579,7 +589,7 @@ G의 역할: D를 속이는 것
    → training_log.json 생성 후 plot_beta.py로 시각화
 
 ❌ τ, k 민감도 분석 결과
-   → run_experiments.py로 실험 돌리기
+  → run_experiments.py로 실험 돌리기 (권장 τ 범위: 0.5, 0.7, 0.8, 0.9, 0.95)
 
 ❌ DynGAN, WGAN-GP와의 직접 비교
    → 비교 실험 추가 필요
@@ -643,7 +653,7 @@ G의 역할: D를 속이는 것
 이 연구의 아이디어
   Label Smoothing (Salimans 2016)에서 착안
   → 동적으로 T를 조절하자
-  → S(t) = Var[D(G(z))]로 모드 붕괴 감지
+  → S(t) = Var[D(G(z))] 계산 후 S_norm(t)=S(t)/S̄(t)로 모드 붕괴 감지
   → 모드 붕괴 조짐: T 올림 (재가열)
   → 정상 학습:     T 내림 (냉각)
        │
@@ -655,7 +665,7 @@ G의 역할: D를 속이는 것
 실험 (앞으로 해야 할 것)
   MNIST, Fashion-MNIST
   ATS vs Baseline FID 비교
-  T(t), S(t) 동역학 시각화
+  T(t), S(t), S_norm(t) 동역학 시각화
 ```
 
 ---
