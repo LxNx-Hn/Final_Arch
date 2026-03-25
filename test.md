@@ -604,11 +604,18 @@ $T < 1$이면 출력이 0 또는 1에 가까워진다 (확신 강해짐).
 
 $$S(t) = \text{Var}_{z \sim p_z}[D(G(z))]$$
 
+절대 분산값은 아키텍처/데이터셋마다 스케일이 달라 직접 비교가 어렵기 때문에,
+지수이동평균(EMA)으로 정규화한다:
+
+$$\bar{S}(t) = \alpha \cdot \bar{S}(t-1) + (1-\alpha) \cdot S(t), \quad \alpha = 0.95$$
+
+$$S_{\text{norm}}(t) = \frac{S(t)}{\bar{S}(t)}$$
+
 이 값을 매 스텝 측정하여:
 
-$$T(t+1) = \begin{cases} \min(T(t) \cdot r_{\text{heat}},\; T_{\max}) & \text{if } S(t) < \tau \text{ for } k \text{ consecutive steps} \\ \max(T(t) \cdot r_{\text{cool}},\; T_{\min}) & \text{otherwise} \end{cases}$$
+$$T(t+1) = \begin{cases} \min(T(t) \cdot r_{\text{heat}},\; T_{\max}) & \text{if } \dfrac{S(t)}{\bar{S}(t)} < \tau \text{ for } k \text{ consecutive steps} \\ \max(T(t) \cdot r_{\text{cool}},\; T_{\min}) & \text{otherwise} \end{cases}$$
 
-기본값: $\tau = 0.01$, $k = 5$, $r_{\text{heat}} = 1.05$, $r_{\text{cool}} = 0.99$
+기본값: $\tau = 0.8$, $k = 5$, $r_{\text{heat}} = 1.3$, $r_{\text{cool}} = 0.99$
 
 생성자 손실에만 적용:
 
@@ -618,7 +625,8 @@ loss_D = BCE(D(real), 1) + BCE(D(fake), 0)
 
 # 생성자 학습: T 적용
 S_t = Var(D(G(z)))
-T = ATS.update(S_t)
+S_norm = S_t / S_bar
+T = ATS.update(S_norm)
 loss_G = BCE(D(G(z)) / T, 1)
 ```
 
@@ -795,7 +803,9 @@ Discriminator D (DCGAN):
          ↓
 ATS Controller:
   S(t) = Var[D(G(z))] 계산
-  T 업데이트
+  S̄(t) = EMA(S(t))
+  S_norm(t) = S(t) / S̄(t)
+  T 업데이트 (S_norm 기준)
   logit_scaled = logit / T
 ```
 
@@ -806,7 +816,8 @@ ATS Controller:
 ATS 컨트롤러의 상태 변수:
 
 - $T$: 현재 온도 (초기값 $T_0 = 1.0$)
-- `low_count`: $S(t) < \tau$가 연속으로 발생한 횟수
+- $\bar{S}$: $S(t)$의 지수이동평균(EMA)
+- `low_count`: $S_{\text{norm}}(t) < \tau$가 연속으로 발생한 횟수
 - `steps_since_reheat`: 마지막 재가열 이후 경과 스텝 수
 
 업데이트 알고리즘:
@@ -816,12 +827,20 @@ ATS 컨트롤러의 상태 변수:
 
 1. S(t) = Var[D(G(z))] 계산
 
-2. if S(t) < τ:
+2. S̄(t) 업데이트
+   if S̄ is None:
+     S̄ ← S(t)
+   else:
+     S̄ ← α·S̄ + (1−α)·S(t)      # α = 0.95
+
+   S_norm(t) ← S(t) / (S̄ + ε)     # ε = 1e-8
+
+3. if S_norm(t) < τ:
        low_count += 1
    else:
        low_count = 0
 
-3. if low_count ≥ k AND steps_since_reheat ≥ cooldown:
+4. if low_count ≥ k AND steps_since_reheat ≥ cooldown:
        T ← min(T × r_heat, T_max)   # 재가열
        low_count = 0
        steps_since_reheat = 0
@@ -829,7 +848,7 @@ ATS 컨트롤러의 상태 변수:
        T ← max(T × r_cool, T_min)   # 냉각
        steps_since_reheat += 1
 
-4. logit_scaled = D(G(z)) / T
+5. logit_scaled = D(G(z)) / T
    loss_G = BCEWithLogitsLoss(logit_scaled, 1)
 ```
 
@@ -837,13 +856,14 @@ ATS 컨트롤러의 상태 변수:
 
 | 파라미터 | 기본값 | 의미 |
 |----------|--------|------|
-| $\tau$ | 0.01 | 분산 임계값 (이 이하면 동결 조짐) |
+| $\tau$ | 0.8 | 정규화 분산 임계값 ($S(t)/\bar{S}(t) < \tau$이면 재가열 후보) |
 | $k$ | 5 | 재가열 트리거를 위한 연속 저분산 스텝 수 |
 | cooldown | 20 | 재가열 후 최소 대기 스텝 |
+| $\alpha$ | 0.95 | $\bar{S}(t)$ EMA 감쇠율 |
 | $T_0$ | 1.0 | 초기 온도 |
 | $T_{\min}$ | 0.5 | 최소 온도 (최대 확신) |
 | $T_{\max}$ | 2.0 | 최대 온도 (최대 탐색) |
-| $r_{\text{heat}}$ | 1.05 | 재가열 배율 |
+| $r_{\text{heat}}$ | 1.3 | 재가열 배율 |
 | $r_{\text{cool}}$ | 0.99 | 냉각 배율 |
 
 ---
@@ -852,9 +872,10 @@ ATS 컨트롤러의 상태 변수:
 
 ```python
 class ATSController:
-    def __init__(self, tau=0.01, k=5, cooldown=20,
+  def __init__(self, tau=0.8, k=5, cooldown=20,
                  T_init=1.0, T_min=0.5, T_max=2.0,
-                 anneal_factor=0.99, reheat_factor=1.05):
+         anneal_factor=0.99, reheat_factor=1.3,
+         ema_decay=0.95):
         self.tau = tau
         self.k = k
         self.cooldown = cooldown
@@ -863,14 +884,23 @@ class ATSController:
         self.T_max = T_max
         self.anneal_factor = anneal_factor
         self.reheat_factor = reheat_factor
+    self.ema_decay = ema_decay
         self._low_count = 0
-        self._steps_since_reheat = cooldown  # 처음에는 재가열 준비됨
+    self._steps_since_reheat = cooldown
+    self._s_mean = None
 
-    def step(self, logits_fake: torch.Tensor) -> float:
+  def step(self, logits_fake: torch.Tensor) -> tuple:
         with torch.no_grad():
             s = float(logits_fake.var().item())
 
-        if s < self.tau:
+    if self._s_mean is None:
+      self._s_mean = s if s > 0 else 1.0
+
+    self._s_mean = (self.ema_decay * self._s_mean
+            + (1.0 - self.ema_decay) * s)
+    s_norm = s / (self._s_mean + 1e-8)
+
+    if s_norm < self.tau:
             self._low_count += 1
         else:
             self._low_count = 0
@@ -883,7 +913,7 @@ class ATSController:
             self.T = max(self.T * self.anneal_factor, self.T_min)
             self._steps_since_reheat += 1
 
-        return self.T
+        return self.T, s
 
     def scale(self, logits: torch.Tensor) -> torch.Tensor:
         return logits / self.T
@@ -901,7 +931,7 @@ opt_D.step()
 
 # 생성자 학습 (T 적용)
 logits_fake_G = D(G(z))
-T = ats.step(logits_fake_G.detach())      # 분산 기반 T 업데이트
+T, s_t = ats.step(logits_fake_G.detach()) # 정규화 분산 기반 T 업데이트
 logits_scaled = ats.scale(logits_fake_G)  # logit / T
 loss_G = BCE(logits_scaled, real_label)
 loss_G.backward()
@@ -1011,7 +1041,7 @@ ATS의 핵심 하이퍼파라미터 $\tau$와 $k$에 대한 그리드 서치:
 
 | 파라미터 | 테스트 값 |
 |----------|-----------|
-| $\tau$ | 0.001, 0.005, 0.01, 0.05, 0.1 |
+| $\tau$ | 0.5, 0.7, 0.8, 0.9, 0.95 |
 | $k$ | 3, 5, 10 |
 
 총 15개 조건 × 3 시드 = 45개 실험. 각 조건에 대해 FID를 측정하여 ATS의 파라미터 민감도를 파악한다.
@@ -1032,7 +1062,7 @@ python plot_beta.py \
 
 생성되는 그래프:
 - $T(t)$ 곡선: 재가열/냉각 패턴 시각화
-- $S(t)$ vs $\tau$ 임계값: 모드 붕괴 감지 시점
+- $S_{\text{norm}}(t)$ vs $\tau$ 임계값: 상대적 분산 급락 감지 시점
 - ATS vs Baseline 손실 비교
 - 재가열 발생 시점 및 빈도
 
@@ -1081,18 +1111,18 @@ ATS는 WGAN-GP, SN, Label Smoothing 등 기존 방법들과 독립적이다. 기
 
 ### 7.2 개선이 안 될 수 있는 이유 (한계)
 
-**한계 1: τ = 0.01의 경험적 설정**
+**한계 1: τ는 여전히 경험적으로 정해진다** *(정규화로 부분 완화)*
 
-$\tau = 0.01$은 이론적 근거보다는 경험적으로 설정된 값이다. 실제로 MNIST와 Fashion-MNIST에서 분산이 어떤 범위에 있는지 먼저 측정하고 이를 기반으로 $\tau$를 설정하는 것이 더 엄밀하다. 잘못된 $\tau$ 설정은 불필요한 재가열(false positive) 또는 모드 붕괴 감지 실패(false negative)를 초래한다.
+정규화 이전의 절대 임계값($\tau=0.01$) 문제는 $S_{\text{norm}}=S/\bar{S}$ 도입으로 크게 완화되었다. 이제 $\tau=0.8$은 "절대 분산값"이 아니라 "최근 평균 대비 80% 이하로 급락"이라는 상대 기준이므로, 데이터셋/아키텍처 스케일 의존성이 줄어든다. 다만 "어디까지를 붕괴 조짐으로 볼 것인가"의 경계는 여전히 경험적으로 튜닝이 필요하다.
 
-**한계 2: 분산 감소 ≠ 모드 붕괴**
+**한계 2: 분산 감소 ≠ 모드 붕괴** *(정규화로 부분 완화)*
 
 분산이 낮아지는 상황은 모드 붕괴 외에도 존재한다:
 - 학습이 수렴하는 정상적인 경우 (생성 품질 향상 = 분산 감소)
 - 배치 내 유사한 데이터가 우연히 선택된 경우
 - 판별자가 안정화된 경우
 
-이런 상황에서도 ATS가 재가열을 발동하면 오히려 수렴을 방해할 수 있다.
+정규화 이전에는 절대 분산값이 작아지기만 해도 재가열이 쉽게 발동될 수 있었다. 반면 running mean 정규화를 쓰면, 정상 수렴처럼 분산이 천천히 감소하는 경우 $S(t)$와 $\bar{S}(t)$가 함께 내려가 $S_{\text{norm}}$이 1 근처를 유지한다. 따라서 "갑작스러운 급락"에 더 민감해져 오탐지를 줄일 수 있다. 그럼에도 배치 구성이나 판별자 동역학에 따른 예외 상황은 여전히 남는다.
 
 **한계 3: MNIST는 쉬운 데이터셋**
 

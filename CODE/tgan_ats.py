@@ -3,18 +3,17 @@ tgan_ats.py – Minimal DCGAN on MNIST with Adaptive Temperature Scaling (ATS).
 
 Training output
 ---------------
-  Soommang_TDAN_PoC/runs_ats/epoch_<N>.png   – 8×8 grid of generated images
-  Soommang_TDAN_PoC/runs_ats/fid_samples/    – 10,000 individual PNGs for FID
+  runs_ats/epoch_<N>.png   – 8×8 grid of generated images
+  runs_ats/fid_samples/    – 10,000 individual PNGs for FID
 
 Windows usage
 -------------
-  python Soommang_TDAN_PoC\\tgan_ats.py --epochs 5
+  python tgan_ats.py --epochs 20
 """
 
 import argparse
 import json
 import os
-import math
 import random
 
 import numpy as np
@@ -35,7 +34,6 @@ DEFAULT_OUT = os.path.join(SCRIPT_DIR, "runs_ats")
 
 
 def set_seed(seed: int):
-    """Fix all random seeds for reproducibility."""
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -117,27 +115,40 @@ class Discriminator(nn.Module):
 
 class ATSController:
     """
-    Adaptive Temperature Scaling controller.
+    Adaptive Temperature Scaling (ATS) controller.
 
-    Monitors S(t) = Var(D(G(z))).
-    - If S(t) < tau for *k* consecutive steps  → reheat (increase temperature)
-      after *cooldown* steps since last reheat.
-    - Otherwise                                  → anneal (decrease temperature).
+    Monitors S(t) = Var(D(G(z))), normalised by its exponential moving average
+    S̄(t) to produce a scale-invariant collapse signal:
 
-    Temperature is applied to discriminator logits before the generator loss:
-        logit_scaled = logit / T
+        S_norm(t) = S(t) / S̄(t)
+
+    This makes τ architecture- and dataset-agnostic: τ = 0.8 means
+    "current variance dropped to 80 % of its recent average", regardless
+    of the absolute variance scale.
+
+    Rules
+    -----
+    - Reheat : S_norm(t) < τ  for k consecutive steps
+               AND cooldown steps have elapsed since last reheat
+               → T ← min(T × r_heat, T_max)
+    - Anneal : otherwise
+               → T ← max(T × r_cool, T_min)
+
+    Temperature is applied only to the generator loss:
+        loss_G = BCE(D(G(z)) / T, real_label)
     """
 
     def __init__(
         self,
-        tau: float = 0.01,
+        tau: float = 0.8,
         k: int = 5,
         cooldown: int = 20,
         T_init: float = 1.0,
         T_min: float = 0.5,
         T_max: float = 2.0,
         anneal_factor: float = 0.99,
-        reheat_factor: float = 1.05,
+        reheat_factor: float = 1.3,
+        ema_decay: float = 0.95,
     ):
         self.tau = tau
         self.k = k
@@ -147,21 +158,41 @@ class ATSController:
         self.T_max = T_max
         self.anneal_factor = anneal_factor
         self.reheat_factor = reheat_factor
+        self.ema_decay = ema_decay
 
-        self._low_count = 0          # consecutive steps with S(t) < tau
+        self._low_count = 0
         self._steps_since_reheat = cooldown  # start ready to reheat
+        self._s_mean = None                  # exponential moving average of S(t)
 
-    def step(self, logits_fake: torch.Tensor) -> float:
-        """Update temperature based on current fake logits variance."""
+    def step(self, logits_fake: torch.Tensor) -> tuple:
+        """
+        Update temperature based on current fake logits variance.
+
+        Returns
+        -------
+        T : float   – current temperature after update
+        s : float   – raw S(t) = Var(D(G(z))) for logging
+        """
         with torch.no_grad():
             s = float(logits_fake.var().item())
 
-        if s < self.tau:
+        # Initialise EMA on first call; warm-start avoids a false reheat.
+        if self._s_mean is None:
+            self._s_mean = s if s > 0 else 1.0
+
+        # Update EMA
+        self._s_mean = self.ema_decay * self._s_mean + (1.0 - self.ema_decay) * s
+
+        # Normalised variance: current relative to recent average
+        s_norm = s / (self._s_mean + 1e-8)
+
+        if s_norm < self.tau:
             self._low_count += 1
         else:
             self._low_count = 0
 
-        if self._low_count >= self.k and self._steps_since_reheat >= self.cooldown:
+        if (self._low_count >= self.k
+                and self._steps_since_reheat >= self.cooldown):
             # Reheat
             self.T = min(self.T * self.reheat_factor, self.T_max)
             self._low_count = 0
@@ -171,10 +202,10 @@ class ATSController:
             self.T = max(self.T * self.anneal_factor, self.T_min)
             self._steps_since_reheat += 1
 
-        return self.T
+        return self.T, s
 
     def scale(self, logits: torch.Tensor) -> torch.Tensor:
-        """Divide logits by current temperature (beta-style scaling)."""
+        """Divide logits by current temperature (β-style scaling)."""
         return logits / self.T
 
 
@@ -198,7 +229,7 @@ def export_fid_samples(
         while idx < n:
             bs = min(batch_size, n - idx)
             z = torch.randn(bs, nz, 1, 1, device=device)
-            imgs = G(z)  # [-1, 1]
+            imgs = G(z)            # [-1, 1]
             imgs = (imgs + 1.0) / 2.0  # [0, 1]
             imgs = imgs.cpu()
             for i in range(bs):
@@ -225,7 +256,9 @@ def train(args):
     print(f"[tgan_ats] device={device}  epochs={args.epochs}  mode={mode}"
           f"  dataset={args.dataset}  seed={args.seed}")
 
+    # ------------------------------------------------------------------
     # Data
+    # ------------------------------------------------------------------
     transform = transforms.Compose([
         transforms.ToTensor(),
         transforms.Normalize((0.5,), (0.5,)),
@@ -242,7 +275,9 @@ def train(args):
     loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=True,
                         num_workers=0, drop_last=True)
 
+    # ------------------------------------------------------------------
     # Models
+    # ------------------------------------------------------------------
     G = Generator(nz=args.nz).to(device)
     D = Discriminator().to(device)
     G.apply(_weights_init)
@@ -253,21 +288,28 @@ def train(args):
     opt_D = torch.optim.Adam(D.parameters(), lr=args.lr, betas=(0.5, 0.999))
 
     ats = (None if args.no_ats
-           else ATSController(tau=args.ats_tau, k=args.ats_k,
-                              cooldown=args.ats_cooldown))
+           else ATSController(
+               tau=args.ats_tau,
+               k=args.ats_k,
+               cooldown=args.ats_cooldown,
+               reheat_factor=args.ats_reheat_factor,
+           ))
 
     fixed_z = torch.randn(64, args.nz, 1, 1, device=device)
 
     real_label = 1.0
     fake_label = 0.0
 
-    # Training log for β(t)/T(t) and S(t) tracking
+    # Training log
     training_log = {
         "config": {k: v for k, v in vars(args).items()},
         "steps": [],
     }
     global_step = 0
 
+    # ------------------------------------------------------------------
+    # Training loop
+    # ------------------------------------------------------------------
     for epoch in range(1, args.epochs + 1):
         for step, (real, _) in enumerate(loader):
             real = real.to(device)
@@ -296,22 +338,20 @@ def train(args):
             fake = G(z)
             logits_fake_G = D(fake)
 
-            # ATS: update temperature, then scale logits for generator loss
-            with torch.no_grad():
-                s_t = float(logits_fake_G.var().item())
-
+            # ATS: update temperature from logits, scale for generator loss.
+            # step() returns (T, s_t) — no separate variance computation needed.
             if ats is not None:
-                T = ats.step(logits_fake_G.detach())
+                T, s_t = ats.step(logits_fake_G.detach())
                 logits_scaled = ats.scale(logits_fake_G)
             else:
                 T = 1.0
+                s_t = float(logits_fake_G.var().item())
                 logits_scaled = logits_fake_G
 
             loss_G = criterion(logits_scaled, label_r)
             loss_G.backward()
             opt_G.step()
 
-            # Log every step
             global_step += 1
             training_log["steps"].append({
                 "epoch": epoch,
@@ -324,10 +364,11 @@ def train(args):
             })
 
             if step % 200 == 0:
+                s_mean_str = (f"  S̄={ats._s_mean:.4f}" if ats else "")
                 print(
                     f"  Epoch [{epoch}/{args.epochs}]  Step [{step}/{len(loader)}]"
                     f"  D={loss_D.item():.4f}  G={loss_G.item():.4f}"
-                    f"  T={T:.4f}  S(t)={s_t:.6f}"
+                    f"  T={T:.4f}  S(t)={s_t:.6f}{s_mean_str}"
                 )
 
         # Save grid
@@ -337,16 +378,16 @@ def train(args):
         save_image(grid, grid_path, nrow=8, normalize=True, value_range=(-1, 1))
         print(f"[tgan_ats] Grid saved → {grid_path}")
 
-    # Export FID samples
+    # ------------------------------------------------------------------
+    # Post-training exports
+    # ------------------------------------------------------------------
     export_fid_samples(G, device, args.nz, fid_dir, n=args.fid_n)
 
-    # Save training log
     log_path = os.path.join(args.out_dir, "training_log.json")
     with open(log_path, "w") as f:
         json.dump(training_log, f, indent=2)
     print(f"[tgan_ats] Training log saved → {log_path}")
 
-    # Save model checkpoint
     ckpt_path = os.path.join(args.out_dir, "checkpoint.pt")
     torch.save({
         "G_state_dict": G.state_dict(),
@@ -354,7 +395,6 @@ def train(args):
         "config": vars(args),
     }, ckpt_path)
     print(f"[tgan_ats] Checkpoint saved → {ckpt_path}")
-
     print("[tgan_ats] Training complete.")
 
 
@@ -363,26 +403,37 @@ def train(args):
 # ---------------------------------------------------------------------------
 
 def parse_args():
-    p = argparse.ArgumentParser(description="Train DCGAN with ATS on MNIST/FashionMNIST")
-    p.add_argument("--epochs",        type=int,   default=20)
-    p.add_argument("--batch_size",    type=int,   default=128)
-    p.add_argument("--nz",            type=int,   default=100,  help="Latent dim")
-    p.add_argument("--lr",            type=float, default=2e-4, help="Learning rate")
-    p.add_argument("--fid_n",         type=int,   default=10_000, help="# samples to export")
-    p.add_argument("--out_dir",       type=str,   default=DEFAULT_OUT)
-    p.add_argument("--seed",          type=int,   default=42,   help="Random seed")
-    p.add_argument("--dataset",       type=str,   default="mnist",
-                   choices=["mnist", "fashion"],
-                   help="Dataset: mnist or fashion (FashionMNIST)")
-    p.add_argument("--no_ats",        action="store_true",
+    p = argparse.ArgumentParser(
+        description="Train DCGAN with ATS on MNIST/FashionMNIST")
+    p.add_argument("--epochs",       type=int,   default=20)
+    p.add_argument("--batch_size",   type=int,   default=128)
+    p.add_argument("--nz",           type=int,   default=100,
+                   help="Latent dimension")
+    p.add_argument("--lr",           type=float, default=2e-4,
+                   help="Learning rate")
+    p.add_argument("--fid_n",        type=int,   default=10_000,
+                   help="Number of samples to export for FID")
+    p.add_argument("--out_dir",      type=str,   default=DEFAULT_OUT)
+    p.add_argument("--seed",         type=int,   default=42)
+    p.add_argument("--dataset",      type=str,   default="mnist",
+                   choices=["mnist", "fashion"])
+    p.add_argument("--no_ats",       action="store_true",
                    help="Disable ATS (baseline DCGAN)")
-    # ATS hyper-parameters
-    p.add_argument("--ats_tau",       type=float, default=0.01,
-                   help="Variance threshold for ATS reheat trigger")
-    p.add_argument("--ats_k",         type=int,   default=5,
+
+    # ATS hyperparameters
+    p.add_argument("--ats_tau",          type=float, default=0.8,
+                   help=(
+                       "Normalised variance threshold for reheat trigger. "
+                       "τ = S(t)/S̄(t): current variance relative to its EMA. "
+                       "0.8 means 'trigger if variance drops below 80%% of recent average'. "
+                       "Recommended range: 0.5–0.95."
+                   ))
+    p.add_argument("--ats_k",            type=int,   default=5,
                    help="Consecutive low-variance steps before reheat")
-    p.add_argument("--ats_cooldown",  type=int,   default=20,
-                   help="Min steps between reheats")
+    p.add_argument("--ats_cooldown",     type=int,   default=20,
+                   help="Minimum steps between reheats")
+    p.add_argument("--ats_reheat_factor", type=float, default=1.3,
+                   help="Reheat multiplier (T ← T × reheat_factor)")
     return p.parse_args()
 
 

@@ -327,9 +327,25 @@ Normal training:  each image has different D score  →  S(t) large
 Mode collapse:    all images identical → D scores identical  →  S(t) ≈ 0
 ```
 
+Since $S(t)$ varies in absolute scale depending on the architecture and dataset,
+we normalise it by its exponential moving average $\bar{S}(t)$:
+
+$$\bar{S}(t) = \alpha \cdot \bar{S}(t-1) + (1-\alpha) \cdot S(t), \quad \alpha = 0.95$$
+
+$$S_{\text{norm}}(t) = \frac{S(t)}{\bar{S}(t)}$$
+
+$S_{\text{norm}}(t)$ is scale-invariant: a value near 1 means variance is tracking
+its recent average (healthy); a value well below 1 indicates a sudden drop
+relative to recent history (potential collapse).
+
 Temperature update rule:
 
-$$T(t+1) = \begin{cases} \min(T(t) \cdot r_{\text{heat}},\; T_{\max}) & \text{if } S(t) < \tau \text{ for } k \text{ consecutive steps} \\ \max(T(t) \cdot r_{\text{cool}},\; T_{\min}) & \text{otherwise} \end{cases}$$
+$$T(t+1) = \begin{cases}
+\min\!\left(T(t) \cdot r_{\text{heat}},\; T_{\max}\right)
+  & \text{if } S_{\text{norm}}(t) < \tau \text{ for } k \text{ consecutive steps} \\
+\max\!\left(T(t) \cdot r_{\text{cool}},\; T_{\min}\right)
+  & \text{otherwise}
+\end{cases}$$
 
 Applied only to the generator loss:
 
@@ -338,8 +354,9 @@ Applied only to the generator loss:
 loss_D = BCE(D(real), 1) + BCE(D(fake), 0)
 
 # Generator update: apply T
-S_t = Var(D(G(z)))
-T = ATS.update(S_t)
+S_t    = Var(D(G(z)))
+S_norm = S_t / S_bar          # normalised by EMA
+T      = ATS.update(S_norm)
 loss_G = BCE(D(G(z)) / T, 1)
 ```
 
@@ -491,8 +508,10 @@ Discriminator D (DCGAN):
   Output: scalar logit (no sigmoid, raw)
        ↓
 ATS Controller:
-  S(t) = Var[D(G(z))]
-  Update T
+  S(t)      = Var[D(G(z))]
+  S̄(t)      = EMA of S(t)              # exponential moving average
+  S_norm(t) = S(t) / S̄(t)             # scale-invariant collapse signal
+  Update T based on S_norm(t)
   logit_scaled = logit / T
 ```
 
@@ -500,25 +519,35 @@ ATS Controller:
 
 ### 5.2 ATS Controller Algorithm
 
-State variables: $T$ (current temperature), `low_count`, `steps_since_reheat`
+State variables: $T$ (current temperature), `low_count`, `steps_since_reheat`, $\bar{S}$ (EMA of $S(t)$)
 
 ```
+Initialisation:
+  S̄ ← None   (set on first step to avoid false reheat)
+
 Each generator training step:
 
 1. S(t) ← Var[D(G(z))]
 
-2. if S(t) < τ:  low_count += 1
-   else:         low_count = 0
+2. if S̄ is None:
+       S̄ ← S(t)
+   else:
+       S̄ ← α · S̄ + (1 − α) · S(t)      # α = 0.95 (EMA decay)
 
-3. if low_count ≥ k  AND  steps_since_reheat ≥ cooldown:
+   S_norm(t) ← S(t) / (S̄ + ε)           # ε = 1e-8 for numerical stability
+
+3. if S_norm(t) < τ:  low_count += 1
+   else:              low_count = 0
+
+4. if low_count ≥ k  AND  steps_since_reheat ≥ cooldown:
        T ← min(T × r_heat, T_max)    # reheat
-       low_count = 0
-       steps_since_reheat = 0
+       low_count ← 0
+       steps_since_reheat ← 0
    else:
        T ← max(T × r_cool, T_min)    # anneal
        steps_since_reheat += 1
 
-4. logit_scaled ← D(G(z)) / T
+5. logit_scaled ← D(G(z)) / T
    loss_G ← BCEWithLogitsLoss(logit_scaled, 1)
 ```
 
@@ -526,14 +555,20 @@ Default hyperparameters:
 
 | Parameter | Default | Meaning |
 |-----------|---------|---------|
-| $\tau$ | 0.01 | Variance threshold for collapse detection |
+| $\tau$ | **0.8** | Normalised variance threshold: trigger reheat if $S(t)/\bar{S}(t) < \tau$ |
 | $k$ | 5 | Consecutive low-variance steps before reheat |
 | cooldown | 20 | Minimum steps between reheats |
+| $\alpha$ | 0.95 | EMA decay for $\bar{S}(t)$ |
 | $T_0$ | 1.0 | Initial temperature |
 | $T_{\min}$ | 0.5 | Minimum temperature |
 | $T_{\max}$ | 2.0 | Maximum temperature |
-| $r_{\text{heat}}$ | 1.05 | Reheat multiplier |
+| $r_{\text{heat}}$ | **1.3** | Reheat multiplier |
 | $r_{\text{cool}}$ | 0.99 | Anneal multiplier |
+
+> **Note on τ:** Unlike fixed absolute thresholds, $\tau = 0.8$ is interpreted as a
+> *relative* criterion — "variance dropped to 80 % of its recent average".
+> This makes the threshold robust to differences in architecture, dataset, and
+> learning rate, requiring no per-experiment calibration.
 
 ---
 
@@ -541,9 +576,10 @@ Default hyperparameters:
 
 ```python
 class ATSController:
-    def __init__(self, tau=0.01, k=5, cooldown=20,
+    def __init__(self, tau=0.8, k=5, cooldown=20,
                  T_init=1.0, T_min=0.5, T_max=2.0,
-                 anneal_factor=0.99, reheat_factor=1.05):
+                 anneal_factor=0.99, reheat_factor=1.3,
+                 ema_decay=0.95):
         self.tau = tau
         self.k = k
         self.cooldown = cooldown
@@ -552,40 +588,57 @@ class ATSController:
         self.T_max = T_max
         self.anneal_factor = anneal_factor
         self.reheat_factor = reheat_factor
+        self.ema_decay = ema_decay
+
         self._low_count = 0
         self._steps_since_reheat = cooldown
+        self._s_mean = None   # EMA of S(t); None until first step
 
-    def step(self, logits_fake: torch.Tensor) -> float:
+    def step(self, logits_fake: torch.Tensor) -> tuple:
+        """Returns (T, s_raw) — no separate variance computation needed."""
         with torch.no_grad():
             s = float(logits_fake.var().item())
-        if s < self.tau:
+
+        # Warm-start EMA on first call
+        if self._s_mean is None:
+            self._s_mean = s if s > 0 else 1.0
+
+        self._s_mean = (self.ema_decay * self._s_mean
+                        + (1.0 - self.ema_decay) * s)
+        s_norm = s / (self._s_mean + 1e-8)
+
+        if s_norm < self.tau:
             self._low_count += 1
         else:
             self._low_count = 0
-        if self._low_count >= self.k and self._steps_since_reheat >= self.cooldown:
+
+        if (self._low_count >= self.k
+                and self._steps_since_reheat >= self.cooldown):
             self.T = min(self.T * self.reheat_factor, self.T_max)
             self._low_count = 0
             self._steps_since_reheat = 0
         else:
             self.T = max(self.T * self.anneal_factor, self.T_min)
             self._steps_since_reheat += 1
-        return self.T
+
+        return self.T, s   # return raw s for logging
 
     def scale(self, logits: torch.Tensor) -> torch.Tensor:
         return logits / self.T
 
+
 # Training loop
 # -- Discriminator update (no T) --
-logits_real = D(real)
-logits_fake_D = D(G(z).detach())
+logits_real    = D(real)
+logits_fake_D  = D(G(z).detach())
 loss_D = BCE(logits_real, real_label) + BCE(logits_fake_D, fake_label)
 loss_D.backward(); opt_D.step()
 
 # -- Generator update (apply T) --
-logits_fake_G = D(G(z))
-T = ats.step(logits_fake_G.detach())
-logits_scaled = ats.scale(logits_fake_G)
-loss_G = BCE(logits_scaled, real_label)
+logits_fake_G         = D(G(z))
+T, s_t                = ats.step(logits_fake_G.detach())  # single variance call
+logits_scaled         = ats.scale(logits_fake_G)
+loss_G                = BCE(logits_scaled, real_label)
 loss_G.backward(); opt_G.step()
 ```
 
@@ -643,14 +696,21 @@ High MPL2 indicates diverse generation; low MPL2 indicates mode collapse.
 
 ### 6.5 Hyperparameter Sensitivity
 
-Grid search over:
+Grid search over $\tau$ and $k$. Since $\tau$ is now a *normalised* threshold
+($S_{\text{norm}} = S(t)/\bar{S}(t)$), the meaningful search range is between
+0 and 1, centred around values that separate "healthy" from "collapsing" states:
 
 | Parameter | Values |
 |-----------|--------|
-| $\tau$ | 0.001, 0.005, 0.01, 0.05, 0.1 |
+| $\tau$ | 0.5, 0.7, 0.8, 0.9, 0.95 |
 | $k$ | 3, 5, 10 |
 
 15 configurations × 3 seeds = 45 runs. FID measured for each.
+
+> **Rationale for range:** $S_{\text{norm}} \approx 1$ during stable training. A
+> value of 0.5 means variance halved relative to its recent average — a strong
+> collapse signal. A value of 0.95 is more sensitive, triggering reheat on any
+> sustained dip below 95 % of the moving average.
 
 ### 6.6 Temperature Dynamics Visualisation
 
@@ -662,9 +722,9 @@ python plot_beta.py \
 
 Produces:
 - $T(t)$ and $\beta(t) = 1/T(t)$ curves over training
-- $S(t)$ vs threshold $\tau$
+- $S(t)$ (raw variance) over training
 - ATS vs Baseline loss comparison
-- Reheat event annotations
+- Reheat event annotations (visible as upward jumps in $T(t)$)
 
 ### 6.7 Results (Pending)
 
@@ -711,13 +771,13 @@ ATS does not conflict with WGAN-GP, Spectral Normalization, or Label Smoothing. 
 
 ### 7.2 Reasons It Might Not Work (Limitations)
 
-**1. $\tau = 0.01$ is empirically set, not theoretically derived**
+**1. τ is empirically set, not theoretically derived** *(partially mitigated)*
 
-The appropriate variance threshold depends on the model architecture, dataset, and learning rate. Without a preliminary measurement of variance ranges for MNIST and Fashion-MNIST, there is no guarantee that $\tau = 0.01$ correctly separates "collapsing" from "converging" states. Wrong $\tau$ leads to false positives (unnecessary reheating) or false negatives (missed collapse).
+The appropriate variance threshold depends on the model architecture, dataset, and learning rate. The normalised formulation ($\tau$ on $S_{\text{norm}} = S/\bar{S}$) removes the dependence on absolute variance scale, making $\tau = 0.8$ a meaningful relative criterion across different settings. However, the exact boundary between "collapsing" and "converging" relative variance remains empirically determined and may require tuning for significantly different architectures.
 
-**2. Low variance ≠ mode collapse**
+**2. Low variance ≠ mode collapse** *(partially mitigated)*
 
-Variance decreases not only during mode collapse but also during healthy convergence (higher quality generation = lower variance across outputs), when the discriminator stabilises, or by sampling chance. ATS may misinterpret healthy convergence as collapse and reheat unnecessarily, disrupting training.
+Variance decreases not only during mode collapse but also during healthy convergence. The EMA normalisation partially addresses this: during healthy convergence, both $S(t)$ and $\bar{S}(t)$ decrease together, keeping $S_{\text{norm}} \approx 1$. A genuine collapse produces a *sudden* drop, making $S_{\text{norm}} \ll 1$. However, a slow, gradual collapse may still be misclassified as healthy convergence.
 
 **3. MNIST is too easy**
 
