@@ -1,22 +1,11 @@
-"""
-run_experiments.py – Automated experiment runner for TDAN PoC.
+"""Automated 3-arm experiment runner for TDAN PoC.
 
-Runs the full experiment matrix:
-  Phase 1: Baseline vs ATS  × {MNIST, Fashion-MNIST} × {seed 42, 123, 456}
-  Phase 2: Hyperparameter sensitivity (τ × k grid, MNIST, seed 42)
+Arms:
+    - baseline (no ATS)
+    - fixed    (ATS with T_min=1.0, anneal=0.995)
+    - warmup   (fixed + initial warmup epochs)
 
-After completion, collects FID scores and produces a summary table.
-
-Usage (Windows PowerShell)
---------------------------
-  # Full suite (~12 experiments for Phase 1, 15 for Phase 2)
-  python Soommang_TDAN_PoC\\run_experiments.py --epochs 20
-
-  # Quick test (1 seed, no sensitivity)
-  python Soommang_TDAN_PoC\\run_experiments.py --epochs 5 --quick
-
-  # Collect results after experiments finish
-  python Soommang_TDAN_PoC\\run_experiments.py --collect_only
+After completion, collects FID scores and prints aggregate tables.
 """
 
 import argparse
@@ -31,7 +20,9 @@ RESULTS_DIR = SCRIPT_DIR / "results"
 
 
 def run_training(*, epochs, dataset, seed, no_ats, out_dir,
-                 ats_tau=0.01, ats_k=5):
+                 ats_tau=0.8, ats_k=5,
+                 ats_t_min=1.0, ats_anneal_factor=0.995,
+                 ats_warmup_epochs=0):
     """Run a single training experiment via subprocess."""
     cmd = [
         sys.executable, str(SCRIPT_DIR / "tgan_ats.py"),
@@ -41,6 +32,9 @@ def run_training(*, epochs, dataset, seed, no_ats, out_dir,
         "--out_dir", str(out_dir),
         "--ats_tau", str(ats_tau),
         "--ats_k", str(ats_k),
+        "--ats_t_min", str(ats_t_min),
+        "--ats_anneal_factor", str(ats_anneal_factor),
+        "--ats_warmup_epochs", str(ats_warmup_epochs),
     ]
     if no_ats:
         cmd.append("--no_ats")
@@ -106,15 +100,21 @@ def collect_results(manifest_path: Path):
     print(f"{'Mode':<12} {'Dataset':<10} {'Seed':<6} {'τ':<8} {'k':<4} {'FID':>10}")
     print("-" * 56)
     for s in summary:
-        fid_str = f"{s['fid']:.2f}" if s['fid'] is not None else "N/A"
-        print(f"{s['mode']:<12} {s['dataset']:<10} {s['seed']:<6} "
-              f"{s.get('ats_tau', '-'):<8} {s.get('ats_k', '-'):<4} {fid_str:>10}")
+        fid_str = f"{s['fid']:.2f}" if s["fid"] is not None else "N/A"
+        tau_val = s.get("ats_tau")
+        k_val = s.get("ats_k")
+        tau_str = "-" if tau_val is None else str(tau_val)
+        k_str = "-" if k_val is None else str(k_val)
+        print(
+            f"{s['mode']:<12} {s['dataset']:<10} {s['seed']:<6} "
+            f"{tau_str:<8} {k_str:<4} {fid_str:>10}"
+        )
 
     # Group by (mode, dataset) and compute mean ± std
     from collections import defaultdict
     groups = defaultdict(list)
     for s in summary:
-        if s["mode"] in ("baseline", "ats") and s["fid"] is not None:
+        if s["mode"] in ("baseline", "fixed", "warmup") and s["fid"] is not None:
             groups[(s["mode"], s["dataset"])].append(s["fid"])
 
     if groups:
@@ -139,7 +139,7 @@ def collect_results(manifest_path: Path):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Run full TDAN experiment suite")
+        description="Run TDAN 3-arm experiment suite")
     parser.add_argument("--epochs", type=int, default=20,
                         help="Training epochs per experiment")
     parser.add_argument("--seeds", type=int, nargs="+", default=[42, 123, 456],
@@ -148,9 +148,11 @@ def main():
                         default=["mnist", "fashion"],
                         help="Datasets to test")
     parser.add_argument("--quick", action="store_true",
-                        help="Quick mode: 1 seed, skip sensitivity analysis")
+                        help="Quick mode: run only the first seed")
     parser.add_argument("--collect_only", action="store_true",
                         help="Only collect results (skip training)")
+    parser.add_argument("--warmup_epochs", type=int, default=2,
+                        help="Warmup epochs for warmup arm")
     args = parser.parse_args()
 
     RESULTS_DIR.mkdir(exist_ok=True)
@@ -163,65 +165,70 @@ def main():
     seeds = args.seeds[:1] if args.quick else args.seeds
     experiments = []
 
-    # ---- Phase 1: Baseline vs ATS ----
+    # ---- 3-arm experiment ----
     print("\n" + "=" * 60)
-    print("  PHASE 1: Baseline vs ATS comparison")
+    print("  3-ARM: baseline / fixed / warmup")
     print("=" * 60)
+
+    variants = [
+        {
+            "name": "baseline",
+            "no_ats": True,
+            "ats_tau": None,
+            "ats_k": None,
+            "ats_t_min": None,
+            "ats_anneal_factor": None,
+            "ats_warmup_epochs": 0,
+        },
+        {
+            "name": "fixed",
+            "no_ats": False,
+            "ats_tau": 0.8,
+            "ats_k": 5,
+            "ats_t_min": 1.0,
+            "ats_anneal_factor": 0.995,
+            "ats_warmup_epochs": 0,
+        },
+        {
+            "name": "warmup",
+            "no_ats": False,
+            "ats_tau": 0.8,
+            "ats_k": 5,
+            "ats_t_min": 1.0,
+            "ats_anneal_factor": 0.995,
+            "ats_warmup_epochs": args.warmup_epochs,
+        },
+    ]
 
     for dataset in args.datasets:
         for seed in seeds:
-            for no_ats in [True, False]:
-                mode = "baseline" if no_ats else "ats"
-                out_dir = RESULTS_DIR / f"{mode}_{dataset}_seed{seed}"
+            for v in variants:
+                out_dir = RESULTS_DIR / f"{v['name']}_{dataset}_seed{seed}"
 
                 run_training(
                     epochs=args.epochs,
                     dataset=dataset,
                     seed=seed,
-                    no_ats=no_ats,
+                    no_ats=v["no_ats"],
                     out_dir=str(out_dir),
+                    ats_tau=v["ats_tau"] if v["ats_tau"] is not None else 0.8,
+                    ats_k=v["ats_k"] if v["ats_k"] is not None else 5,
+                    ats_t_min=(v["ats_t_min"]
+                               if v["ats_t_min"] is not None else 1.0),
+                    ats_anneal_factor=(v["ats_anneal_factor"]
+                                       if v["ats_anneal_factor"] is not None else 0.995),
+                    ats_warmup_epochs=v["ats_warmup_epochs"],
                 )
                 experiments.append({
-                    "mode": mode,
+                    "mode": v["name"],
                     "dataset": dataset,
                     "seed": seed,
                     "out_dir": str(out_dir),
-                    "ats_tau": 0.01,
-                    "ats_k": 5,
-                })
-
-    # ---- Phase 2: Hyperparameter sensitivity ----
-    if not args.quick:
-        print("\n" + "=" * 60)
-        print("  PHASE 2: Hyperparameter sensitivity (τ × k)")
-        print("=" * 60)
-
-        tau_values = [0.001, 0.005, 0.01, 0.05, 0.1]
-        k_values = [3, 5, 10]
-        sens_seed = seeds[0]
-
-        for tau in tau_values:
-            for k in k_values:
-                # Skip default config (already run in Phase 1)
-                if tau == 0.01 and k == 5:
-                    continue
-                out_dir = RESULTS_DIR / f"sens_tau{tau}_k{k}_seed{sens_seed}"
-                run_training(
-                    epochs=args.epochs,
-                    dataset="mnist",
-                    seed=sens_seed,
-                    no_ats=False,
-                    out_dir=str(out_dir),
-                    ats_tau=tau,
-                    ats_k=k,
-                )
-                experiments.append({
-                    "mode": "sensitivity",
-                    "dataset": "mnist",
-                    "seed": sens_seed,
-                    "out_dir": str(out_dir),
-                    "ats_tau": tau,
-                    "ats_k": k,
+                    "ats_tau": v["ats_tau"],
+                    "ats_k": v["ats_k"],
+                    "ats_t_min": v["ats_t_min"],
+                    "ats_anneal_factor": v["ats_anneal_factor"],
+                    "ats_warmup_epochs": v["ats_warmup_epochs"],
                 })
 
     # Save manifest

@@ -144,9 +144,9 @@ class ATSController:
         k: int = 5,
         cooldown: int = 20,
         T_init: float = 1.0,
-        T_min: float = 0.5,
+        T_min: float = 1.0,
         T_max: float = 2.0,
-        anneal_factor: float = 0.99,
+        anneal_factor: float = 0.995,
         reheat_factor: float = 1.3,
         ema_decay: float = 0.95,
     ):
@@ -292,6 +292,8 @@ def train(args):
                tau=args.ats_tau,
                k=args.ats_k,
                cooldown=args.ats_cooldown,
+               T_min=args.ats_t_min,
+               anneal_factor=args.ats_anneal_factor,
                reheat_factor=args.ats_reheat_factor,
            ))
 
@@ -310,7 +312,9 @@ def train(args):
     # ------------------------------------------------------------------
     # Training loop
     # ------------------------------------------------------------------
+    ats_warmup_epochs = args.ats_warmup_epochs
     for epoch in range(1, args.epochs + 1):
+        ats_active = None if epoch <= ats_warmup_epochs else ats
         for step, (real, _) in enumerate(loader):
             real = real.to(device)
             bs = real.size(0)
@@ -340,9 +344,9 @@ def train(args):
 
             # ATS: update temperature from logits, scale for generator loss.
             # step() returns (T, s_t) — no separate variance computation needed.
-            if ats is not None:
-                T, s_t = ats.step(logits_fake_G.detach())
-                logits_scaled = ats.scale(logits_fake_G)
+            if ats_active is not None:
+                T, s_t = ats_active.step(logits_fake_G.detach())
+                logits_scaled = ats_active.scale(logits_fake_G)
             else:
                 T = 1.0
                 s_t = float(logits_fake_G.var().item())
@@ -364,7 +368,7 @@ def train(args):
             })
 
             if step % 200 == 0:
-                s_mean_str = (f"  S̄={ats._s_mean:.4f}" if ats else "")
+                s_mean_str = (f"  S̄={ats_active._s_mean:.4f}" if ats_active else "")
                 print(
                     f"  Epoch [{epoch}/{args.epochs}]  Step [{step}/{len(loader)}]"
                     f"  D={loss_D.item():.4f}  G={loss_G.item():.4f}"
@@ -419,6 +423,8 @@ def parse_args():
                    choices=["mnist", "fashion"])
     p.add_argument("--no_ats",       action="store_true",
                    help="Disable ATS (baseline DCGAN)")
+    p.add_argument("--ats_warmup_epochs", type=int, default=0,
+                   help="Number of initial epochs to run without ATS")
 
     # ATS hyperparameters
     p.add_argument("--ats_tau",          type=float, default=0.8,
@@ -434,6 +440,10 @@ def parse_args():
                    help="Minimum steps between reheats")
     p.add_argument("--ats_reheat_factor", type=float, default=1.3,
                    help="Reheat multiplier (T ← T × reheat_factor)")
+    p.add_argument("--ats_t_min", type=float, default=1.0,
+                   help="Minimum ATS temperature")
+    p.add_argument("--ats_anneal_factor", type=float, default=0.995,
+                   help="Cooling factor per step")
     return p.parse_args()
 
 
