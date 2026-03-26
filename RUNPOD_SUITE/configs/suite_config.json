@@ -1,0 +1,43 @@
+{
+  "suite_name": "runpod_gan_benchmark",
+  "data_root": "./data",
+  "outputs_root": "./outputs",
+  "datasets": [
+    "mnist",
+    "fashion_mnist",
+    "cifar10",
+    "svhn",
+    "celeba",
+    "tiny_imagenet"
+  ],
+  "models": [
+    "tdan_baseline",
+    "tdan_fixed",
+    "tdan_warmup",
+    "dcgan",
+    "wgan_gp",
+    "sngan",
+    "diffusion_gan",
+    "dyngan",
+    "improvedteq"
+  ],
+  "seeds": [42, 123, 456],
+  "epochs": 40,
+  "batch_size": 128,
+  "image_size": 64,
+  "num_workers": 4,
+  "label_smoothing": {
+    "enabled": true,
+    "real": 0.9,
+    "fake": 0.1
+  },
+  "wgan_gp_lambda": 10.0,
+  "diffusion_noise_start": 0.2,
+  "diffusion_noise_end": 0.0,
+  "dyngan_init_temperature": 1.0,
+  "artifact_policy": {
+    "single_image": true,
+    "single_log": true,
+    "prune_run_dirs": false
+  }
+}
