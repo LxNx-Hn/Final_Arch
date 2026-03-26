@@ -23,6 +23,15 @@ pip install -r requirements.txt
 python scripts/run_suite.py --config configs/suite_config.json
 ```
 
+## 저비용 초안 실행 (권장)
+20 epoch, seed 1개, 데이터셋 3개(MNIST/Fashion-MNIST/CIFAR-10)만 실행합니다.
+
+```bash
+cd RUNPOD_SUITE
+pip install -r requirements.txt
+python scripts/run_suite.py --config configs/suite_config_budget20.json
+```
+
 ## 결과
 실행 완료 후 결과는 다음처럼 유지됩니다.
 - 런별 산출물 유지: `outputs/runs/<model>__<dataset>__seed<seed>/rep.png`, `run_log.json`
