@@ -61,7 +61,7 @@ def plot_single(log: dict, out_path: str | None = None):
     dataset = log["config"].get("dataset", "mnist").upper()
 
     fig, axes = plt.subplots(2, 2, figsize=(14, 10))
-    fig.suptitle(f"TDAN Training Dynamics  ({mode}, {dataset})", fontsize=14)
+    fig.suptitle(f"GAN-ATS Training Dynamics  ({mode}, {dataset})", fontsize=14)
 
     # Temperature T(t)
     axes[0, 0].plot(gs, T_vals, color="tab:red", linewidth=0.5, alpha=0.4)
@@ -193,7 +193,7 @@ def plot_comparison(log_ats: dict, log_baseline: dict,
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Plot TDAN training dynamics from training_log.json")
+        description="Plot GAN-ATS training dynamics from training_log.json")
     parser.add_argument("--log_path", type=str, required=True,
                         help="Path to training_log.json (ATS run)")
     parser.add_argument("--compare",  type=str, default=None,

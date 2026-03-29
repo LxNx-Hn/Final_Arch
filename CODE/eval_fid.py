@@ -67,7 +67,7 @@ def compute_fid(real_dir: str, gen_dir: str) -> float:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Evaluate FID for TDAN PoC")
+    parser = argparse.ArgumentParser(description="Evaluate FID for GAN-ATS PoC")
     parser.add_argument(
         "--gen_dir",
         type=str,

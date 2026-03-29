@@ -1,4 +1,4 @@
-# TDAN Proof-of-Concept (PoC)
+# GAN-ATS Proof-of-Concept (PoC)
 
 Minimal DCGAN on MNIST with an **Adaptive Temperature Scaling (ATS)** controller.  
 Trains a generator / discriminator pair and exports 10,000 PNG samples for FID evaluation.
@@ -32,7 +32,7 @@ pip install -r requirements.txt
 ## 3 – Train and export samples
 
 ```powershell
-python tgan_ats.py --epochs 20 --seed 42
+python gan_ats.py --epochs 20 --seed 42
 ```
 
 After training you will find:
@@ -53,14 +53,14 @@ python tgan_ats.py --help
 ### 3b – Train Baseline (no ATS) for comparison
 
 ```powershell
-python tgan_ats.py --epochs 20 --seed 42 --no_ats `
+python gan_ats.py --epochs 20 --seed 42 --no_ats `
     --out_dir runs_baseline
 ```
 
 ### 3c – Train on Fashion-MNIST
 
 ```powershell
-python tgan_ats.py --epochs 20 --seed 42 --dataset fashion `
+python gan_ats.py --epochs 20 --seed 42 --dataset fashion `
     --out_dir runs_ats_fashion
 ```
 
@@ -127,6 +127,6 @@ summary table reporting mean ± std across seeds.
 
 - The discriminator outputs raw **logits** (no sigmoid); loss uses `BCEWithLogitsLoss`.
 - The ATS controller monitors `S(t) = Var(D(G(z)))` and either anneals temperature or reheats it (with cooldown) to keep the training signal stable.
-- See `thesis.md` for a short write-up.
+- See `Final.md` for the formal academic paper write-up.
 - See `math_foundations.md` for detailed mathematical derivations.
-- See `explain.md` for a project overview with related work comparisons.
+- See `explain.md` for a highly intuitive project overview and explanation.

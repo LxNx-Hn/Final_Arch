@@ -1,4 +1,4 @@
-"""Automated 3-arm experiment runner for TDAN PoC.
+"""Automated 3-arm experiment runner for GAN-ATS PoC.
 
 Arms:
     - baseline (no ATS)
@@ -139,7 +139,7 @@ def collect_results(manifest_path: Path):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Run TDAN 3-arm experiment suite")
+        description="Run GAN-ATS 3-arm experiment suite")
     parser.add_argument("--epochs", type=int, default=20,
                         help="Training epochs per experiment")
     parser.add_argument("--seeds", type=int, nargs="+", default=[42, 123, 456],

@@ -1,20 +1,20 @@
 ---
-title: "열역학 기반 적응적 온도 스케일링 GAN (TDAN): 논문 작성 전 보고서"
-date: 2026-03-11
+title: "열역학 기반 적응적 온도 스케일링 (GAN-ATS): 실험 설계 및 전개 노트"
+date: 2026-03-29
 ---
 
-# 열역학 기반 적응적 온도 스케일링 GAN (TDAN)
-## 논문 작성 전 보고서 (Pre-Thesis Report)
+# 열역학 기반 적응적 온도 스케일링 (GAN-ATS)
+## 실험 설계 및 전개 노트 (Pre-Thesis Report)
 
 ---
 
 ## 초록
 
-본 연구는 생성적 적대 신경망(GAN)의 학습 불안정 문제, 특히 모드 붕괴(mode collapse)와 기울기 소실(vanishing gradient)을 해결하기 위한 **적응적 온도 스케일링(Adaptive Temperature Scaling, ATS)** 메커니즘을 제안한다. 핵심 아이디어는 간단하다: 판별자(Discriminator)의 출력 logit을 온도 파라미터 $T$로 나눔으로써 판별자의 확신 정도를 실시간으로 조절하고, 이를 통해 생성자(Generator)가 받는 학습 신호의 품질을 유지한다.
+이 문서는 생성적 적대 신경망(GAN)의 학습 불안정 문제, 특히 모드 붕괴(mode collapse)와 기울기 소실(vanishing gradient)을 해결하기 위한 **적응적 온도 스케일링(Adaptive Temperature Scaling, ATS)** 메커니즘을 설계하고 실험한 과정의 기록이다. 
+핵심 아이디어는 대단히 간단하다: "판별자(Discriminator)의 출력 logit을 온도 파라미터 $T$로 나누어서, 판별자의 확신 정도를 실시간으로 조절하면 어떨까?"
 
-설계 동기는 Salimans et al. (2016)의 레이블 스무딩(Label Smoothing)에서 출발하였으나, 이를 수식으로 정리하는 과정에서 통계역학의 **볼츠만 분포(Boltzmann Distribution)**와 수학적으로 동일한 형태임을 사후에 발견하였다. 이로부터 분산 모니터링이 **요동-응답 정리(Fluctuation-Response Theorem)**와 이론적으로 동치임도 밝혀졌다. 즉, 이 연구에서 열역학 개념은 최초 설계의 출발점이 아니라, 이미 설계된 방법의 이론적 정당화로서 사후에 발견된 것이다.
-
-본 보고서는 이 과정을 시간 순서대로 서술하며, 기존 9편의 선행연구와의 비교, ATS 메커니즘의 상세 설명, 실험 설계를 포함한다. 본 문서에는 MNIST/Fashion-MNIST 5-arm 실험 결과를 반영했으며, 최종 운영 권고는 baseline/fixed/warmup 3-arm 기준으로 제시한다.
+설계 동기는 Salimans et al. (2016)의 레이블 스무딩(Label Smoothing)에서 출발하였으나, 이를 수식으로 정리하는 과정에서 통계역학의 **볼츠만 분포(Boltzmann Distribution)**와 수학적으로 동일한 형태임을 사후에 발견하였다! 
+최근에는 이 기법이 단순히 기본 DCGAN뿐만 아니라 **SNGAN, WGAN-GP 등 어떤 구조에도 붙일 수 있는 범용 플러그인(Plug-in)**이라는 것을 깨닫고 코드 전체를 14개 모델 지원형으로 갈아엎었다. 이 문서는 그 치열했던(?) 과정과 아이디어의 발전, 그리고 런팟(RunPod) 실험 설계를 시간 순서대로 가감 없이 담고 있다.
 
 ---
 
@@ -1030,6 +1030,10 @@ MMD 기반 거리로, 소표본에서도 FID 대비 안정적으로 비교 가�
 - Precision ↑: 생성 샘플의 품질(진짜 분포에 얼마나 정확히 위치하는가)
 - Recall ↑: 생성 분포의 커버리지(진짜 분포 모드를 얼마나 넓게 포괄하는가)
 
+> [!WARNING] **최근 골치 아팠던 문제 해결! (Pixel P/R 도입)**
+> 처음에 `torch-fidelity`로 InceptionV3 기반 Precision/Recall을 뽑았더니 MNIST에서 죄다 **0.0**이 나와서 당황했다. 알고 보니 InceptionV3는 개, 고양이 같은 ImageNet(컬러)용이라 흑백 숫자 이미지에선 특징을 제대로 못 뽑는 바보가 되는 거였다. 
+> → 그래서 픽셀 공간에서 직접 k-NN(최근접 이웃)을 구하는 `pixel_precision`, `pixel_recall` 측정 툴을 만들어서(`train_gan_family.py`에 추가), 흑백에서도 제대로 된 수치가 나오게 고쳤다!
+
 **Mean Pairwise L2 Distance (MPL2)** ↑ (높을수록 좋음)
 
 생성된 이미지 배치 내 모든 쌍의 L2 거리 평균:
@@ -1052,17 +1056,28 @@ python eval_metrics_extended.py \
   --out runs_ats/metrics_extended.json
 ```
 
-### 6.5 실험 구성
+### 6.5 실험 구성 (대혁신: 14개 범용 모델)
 
-본 검증은 3-arm 고정 구성으로 진행한다.
+초기에는 그냥 DCGAN에만 ATS를 붙여봤는데, 곰곰이 생각해보니 "이거 로짓 단계에서만 작동하잖아? 그럼 가중치 건드리는 다른 SOTA 모델(SNGAN 등)에도 다 붙일 수 있는 거 아냐?" 하는 통찰이 왔다.
+그래서 아키텍처에 종속되지 않는 **범용 플러그인(Plug-in) 구조**로 싹 뜯어고쳤다.
 
-| Arm | 핵심 설정 |
+이제 이름 뒤에 `_fixed`나 `_warmup`만 붙이면 어떤 모델이든 찰떡같이 ATS가 적용된다!
+최종적으로 벤치마크할 **14개 모델 리스트** (전체 모델 시드별 테스트를 위해 `suite_config_budget20.json` 세팅됨):
+1. `dcgan`, `tdan_fixed`(DCGAN+ATS), `tdan_warmup`(DCGAN+ATS)
+2. `wgan_gp`, `wgan_gp_fixed`, `wgan_gp_warmup`
+3. `sngan`, `sngan_fixed`, `sngan_warmup` (← **이거 성능 오르면 논문 킬러 결과됨!**)
+4. `diffusion_gan`, `diffusion_gan_fixed`, `diffusion_gan_warmup`
+5. `dyngan`, `improvedteq`
+
+우선 논문에 가장 중요한 **SNGAN vs SNGAN+ATS (CIFAR-10)** 결과만 퀵하게 보려고 핵심 모델명만 추린 `suite_config_priority.json`으로 런팟(Runpod)에서 실험을 돌릴 예정이다.
+
+| Arm | 핵심 설정 (예: `sngan_fixed`를 호출하면 내부적으로 이렇게 동작) |
 |-----|----------|
-| Baseline | `--no_ats` |
-| Fixed | `--ats_t_min 1.0 --ats_anneal_factor 0.995` |
-| Warmup | Fixed + `--ats_warmup_epochs 2` |
+| Original | 원본 SNGAN 그대로 동작 |
+| Fixed ATS | `--ats_t_min 1.0 --ats_anneal_factor 0.995` 를 강제로 주입 |
+| Warmup ATS | Fixed + `--ats_warmup_epochs 5` 를 강제로 주입 |
 
-각 Arm은 데이터셋(MNIST/Fashion-MNIST)과 시드(42, 123, 456)로 반복하여 평균 ± 표준편차를 보고한다.
+각 Arm은 데이터셋과 시드로 반복하여 평균 ± 표준편차를 보고한다.
 
 ```bash
 python run_experiments.py --epochs 20

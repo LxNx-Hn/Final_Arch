@@ -1,5 +1,5 @@
 """
-tgan_ats.py – Minimal DCGAN on MNIST with Adaptive Temperature Scaling (ATS).
+gan_ats.py – Minimal DCGAN on MNIST with Adaptive Temperature Scaling (ATS).
 
 Training output
 ---------------
@@ -8,7 +8,7 @@ Training output
 
 Windows usage
 -------------
-  python tgan_ats.py --epochs 20
+  python gan_ats.py --epochs 20
 """
 
 import argparse
@@ -253,7 +253,7 @@ def train(args):
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     mode = "BASELINE (no ATS)" if args.no_ats else "ATS"
-    print(f"[tgan_ats] device={device}  epochs={args.epochs}  mode={mode}"
+    print(f"[gan_ats] device={device}  epochs={args.epochs}  mode={mode}"
           f"  dataset={args.dataset}  seed={args.seed}")
 
     # ------------------------------------------------------------------
@@ -380,7 +380,7 @@ def train(args):
             grid = G(fixed_z)
         grid_path = os.path.join(args.out_dir, f"epoch_{epoch:03d}.png")
         save_image(grid, grid_path, nrow=8, normalize=True, value_range=(-1, 1))
-        print(f"[tgan_ats] Grid saved → {grid_path}")
+        print(f"[gan_ats] Grid saved → {grid_path}")
 
     # ------------------------------------------------------------------
     # Post-training exports
@@ -390,7 +390,7 @@ def train(args):
     log_path = os.path.join(args.out_dir, "training_log.json")
     with open(log_path, "w") as f:
         json.dump(training_log, f, indent=2)
-    print(f"[tgan_ats] Training log saved → {log_path}")
+    print(f"[gan_ats] Training log saved → {log_path}")
 
     ckpt_path = os.path.join(args.out_dir, "checkpoint.pt")
     torch.save({
@@ -398,8 +398,8 @@ def train(args):
         "D_state_dict": D.state_dict(),
         "config": vars(args),
     }, ckpt_path)
-    print(f"[tgan_ats] Checkpoint saved → {ckpt_path}")
-    print("[tgan_ats] Training complete.")
+    print(f"[gan_ats] Checkpoint saved → {ckpt_path}")
+    print("[gan_ats] Training complete.")
 
 
 # ---------------------------------------------------------------------------

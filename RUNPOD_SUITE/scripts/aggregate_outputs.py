@@ -1,3 +1,12 @@
+"""
+aggregate_outputs.py – Aggregate suite outputs with extended metrics.
+
+Reads run_log.json from each run directory and produces:
+  - final_log.json       : all runs + aggregated stats
+  - final_montage.png    : visual grid of representative images
+  - RESULTS_SUMMARY.md   : markdown table with all metrics
+"""
+
 import argparse
 import json
 import math
@@ -19,6 +28,16 @@ def save_json(path: Path, obj):
         json.dump(obj, f, indent=2)
 
 
+METRIC_KEYS = [
+    "final_d_loss", "final_g_loss",
+    "fid", "is_mean", "is_std",
+    "kid_mean", "kid_std",
+    "precision", "recall",
+    "pixel_precision", "pixel_recall",
+    "diversity_l2",
+]
+
+
 def collect_runs(manifest):
     rows = []
     for m in manifest:
@@ -28,16 +47,16 @@ def collect_runs(manifest):
         if not log_path.exists():
             continue
         log = load_json(log_path)
-        rows.append({
+        row = {
             "dataset": m["dataset"],
             "model": m["model"],
             "seed": m["seed"],
             "out_dir": str(run_dir),
             "rep_path": str(rep_path) if rep_path.exists() else None,
-            "final_d_loss": log.get("final_d_loss"),
-            "final_g_loss": log.get("final_g_loss"),
-            "fid": log.get("fid"),
-        })
+        }
+        for key in METRIC_KEYS:
+            row[key] = log.get(key)
+        rows.append(row)
     return rows
 
 
@@ -53,14 +72,24 @@ def aggregate_rows(rows):
             vals = [v for v in values if isinstance(v, (int, float))]
             return sum(vals) / len(vals) if vals else None
 
-        agg.append({
+        def std(values):
+            vals = [v for v in values if isinstance(v, (int, float))]
+            if len(vals) < 2:
+                return None
+            m = sum(vals) / len(vals)
+            return (sum((v - m) ** 2 for v in vals) / (len(vals) - 1)) ** 0.5
+
+        entry = {
             "model": model,
             "dataset": dataset,
             "n": len(items),
-            "final_d_loss_mean": mean([i["final_d_loss"] for i in items]),
-            "final_g_loss_mean": mean([i["final_g_loss"] for i in items]),
-            "fid_mean": mean([i["fid"] for i in items]),
-        })
+        }
+        for key in METRIC_KEYS:
+            entry[f"{key}_mean"] = mean([i[key] for i in items])
+            if len(items) > 1:
+                entry[f"{key}_std"] = std([i[key] for i in items])
+
+        agg.append(entry)
     return agg
 
 
@@ -94,18 +123,70 @@ def make_montage(rows, out_path: Path):
     canvas.save(out_path)
 
 
+def _fmt(val, decimals=4):
+    """Format a metric value for markdown table."""
+    if val is None:
+        return "N/A"
+    return f"{val:.{decimals}f}"
+
+
 def write_md(agg, out_md: Path):
     lines = []
     lines.append("# RESULTS SUMMARY")
     lines.append("")
-    lines.append("| Model | Dataset | n | D loss(mean) | G loss(mean) | FID(mean) |")
-    lines.append("|---|---:|---:|---:|---:|---:|")
+    lines.append(
+        "| Model | Dataset | n "
+        "| D loss | G loss "
+        "| FID↓ | IS↑ | KID↓ "
+        "| pxPrec↑ | pxRec↑ | Diversity |"
+    )
+    lines.append(
+        "|---|---:|---:"
+        "|---:|---:"
+        "|---:|---:|---:"
+        "|---:|---:|---:|"
+    )
 
     for r in agg:
-        d = "N/A" if r["final_d_loss_mean"] is None else f"{r['final_d_loss_mean']:.4f}"
-        g = "N/A" if r["final_g_loss_mean"] is None else f"{r['final_g_loss_mean']:.4f}"
-        f = "N/A" if r["fid_mean"] is None else f"{r['fid_mean']:.4f}"
-        lines.append(f"| {r['model']} | {r['dataset']} | {r['n']} | {d} | {g} | {f} |")
+        cols = [
+            r["model"],
+            r["dataset"],
+            str(r["n"]),
+            _fmt(r.get("final_d_loss_mean")),
+            _fmt(r.get("final_g_loss_mean")),
+            _fmt(r.get("fid_mean"), 2),
+            _fmt(r.get("is_mean_mean"), 2),
+            _fmt(r.get("kid_mean_mean"), 4),
+            _fmt(r.get("pixel_precision_mean"), 4),
+            _fmt(r.get("pixel_recall_mean"), 4),
+            _fmt(r.get("diversity_l2_mean"), 2),
+        ]
+        lines.append("| " + " | ".join(cols) + " |")
+
+    lines.append("")
+
+    # Add per-dataset comparison tables
+    datasets = sorted(set(r["dataset"] for r in agg))
+    for ds in datasets:
+        lines.append(f"## {ds}")
+        lines.append("")
+        lines.append(
+            "| Model | FID↓ | IS↑ | KID↓ | Prec↑ | Recall↑ |"
+        )
+        lines.append("|---|---:|---:|---:|---:|---:|")
+        ds_rows = [r for r in agg if r["dataset"] == ds]
+        # Sort by FID (best first)
+        ds_rows.sort(key=lambda r: r.get("fid_mean") or float("inf"))
+        for r in ds_rows:
+            lines.append(
+                f"| {r['model']} "
+                f"| {_fmt(r.get('fid_mean'), 2)} "
+                f"| {_fmt(r.get('is_mean_mean'), 2)} "
+                f"| {_fmt(r.get('kid_mean_mean'), 4)} "
+                f"| {_fmt(r.get('precision_mean'), 4)} "
+                f"| {_fmt(r.get('recall_mean'), 4)} |"
+            )
+        lines.append("")
 
     out_md.parent.mkdir(parents=True, exist_ok=True)
     out_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
