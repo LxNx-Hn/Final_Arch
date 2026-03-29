@@ -48,7 +48,13 @@ GAN의 안정적 학습을 위한 연구는 크게 목적함수 재설계, 정�
 - **Diffusion-GAN (Wang et al., 2022)**: 확산 모델(Diffusion Model)의 전방 과정(Forward Process)을 차용하여, 진짜 이미지와 가짜 이미지 모두에 시간에 따라 감소하는가우시안 노이즈를 주입함으로써 판별 공간을 평활화(Smoothing)하였다.
 - **DynGAN (Luo & Yang, 2024)**: 동적 클러스터링(Dynamic Clustering) 기법을 사용하여 붕괴 정도를 실시간으로 측정하고 모드를 복원하는 메커니즘을 제안하였다. 본 연구와 유사하게 '모니터링을 통한 실시간 개입' 철학을 공유한다.
 
-본 연구의 **GAN-ATS**는 위 메커니즘 중 Label Smoothing의 직관성과 확산 모델의 동적 제어 철학을 융합한 후, 물리화학의 열역학적 은유를 통해 수식을 재구축한 결과물이다.
+### 2.4. 아키텍처 개조 및 복합 생성 모델
+모드 붕괴를 원천적으로 차단하기 위해 네트워크 구조 자체를 변형하는 시도도 존재한다.
+- **PacGAN (Lin et al., 2018)**: 판별자가 단일 이미지가 아닌 여러 장의 이미지 묶음(Pack)을 동시에 평가하도록 입력 구조를 변경하여 모드 붕괴를 감지한다.
+- **DDGAN (Xiao et al., 2022)**: 확산 모델(Diffusion)의 역과정에 GAN을 결합하여 생성 다양성과 품질을 극한으로 끌어올렸다.
+이러한 방법론들은 강력한 성능을 보장하지만, **네트워크 아키텍처를 근본적으로 재설계해야 하며 학습 파이프라인과 연산량이 기하급수적으로 무거워진다는 치명적인 단점**이 있다.
+
+본 연구의 **GAN-ATS**는 위 메커니즘 중 Label Smoothing의 직관성과 확산 모델의 동적 제어 철학을 융합하되, PacGAN이나 DDGAN과 같은 복잡한 구조 변경 **없이** 단일 스칼라 제어만으로 효율적인 모델 안정화를 추구한다.
 
 ---
 
@@ -151,6 +157,10 @@ GAN-ATS는 구현이 10줄 이내의 코드로 가능할 만큼 극히 단순하
 3. Arjovsky, M., Chintala, S., & Bottou, L. (2017). Wasserstein GAN. *Proceedings of the 34th International Conference on Machine Learning* (ICML), 70, 214–223.
 4. Gulrajani, I., et al. (2017). Improved training of Wasserstein GANs. *Advances in Neural Information Processing Systems* (NeurIPS), 30.
 5. Miyato, T., et al. (2018). Spectral normalization for generative adversarial networks. *International Conference on Learning Representations* (ICLR).
-6. Kynkäänniemi, T., et al. (2019). Improved precision and recall metric for assessing generative models. *Advances in Neural Information Processing Systems* (NeurIPS), 32.
-7. Wang, Z., et al. (2022). Diffusion-GAN: Training GANs with diffusion. *International Conference on Learning Representations* (ICLR).
-8. Luo, Y., & Yang, Z. (2024). DynGAN: Solving mode collapse in GANs with dynamic clustering. *IEEE Transactions on Pattern Analysis and Machine Intelligence* (TPAMI). DOI: 10.1109/TPAMI.2024.3367532.
+6. Heusel, M., et al. (2017). GANs trained by a two time-scale update rule converge to a local Nash equilibrium. *Advances in Neural Information Processing Systems* (NeurIPS), 30.
+7. Bińkowski, M., et al. (2018). Demystifying MMD GANs. *International Conference on Learning Representations* (ICLR).
+8. Kynkäänniemi, T., et al. (2019). Improved precision and recall metric for assessing generative models. *Advances in Neural Information Processing Systems* (NeurIPS), 32.
+9. Wang, Z., et al. (2022). Diffusion-GAN: Training GANs with diffusion. *International Conference on Learning Representations* (ICLR).
+10. Luo, Y., & Yang, Z. (2024). DynGAN: Solving mode collapse in GANs with dynamic clustering. *IEEE Transactions on Pattern Analysis and Machine Intelligence* (TPAMI). DOI: 10.1109/TPAMI.2024.3367532.
+11. Lin, Z., et al. (2018). PacGAN: The power of two samples in generative adversarial networks. *Advances in Neural Information Processing Systems* (NeurIPS), 31.
+12. Xiao, Z., Kreis, K., & Vahdat, A. (2022). Tackling the generative learning trilemma with denoising diffusion GANs. *International Conference on Learning Representations* (ICLR).
