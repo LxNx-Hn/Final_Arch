@@ -1,8 +1,8 @@
-"""Automated 3-arm experiment runner for GAN-ATS PoC.
+"""Automated 3-arm experiment runner for GAN-VFLS PoC.
 
 Arms:
-    - baseline (no ATS)
-    - fixed    (ATS with T_min=1.0, anneal=0.995)
+    - baseline (no VFLS)
+    - fixed    (VFLS with T_min=1.0, anneal=0.995)
     - warmup   (fixed + initial warmup epochs)
 
 After completion, collects FID scores and prints aggregate tables.
@@ -19,30 +19,30 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 RESULTS_DIR = SCRIPT_DIR / "results"
 
 
-def run_training(*, epochs, dataset, seed, no_ats, out_dir,
-                 ats_tau=0.8, ats_k=5,
-                 ats_t_min=1.0, ats_anneal_factor=0.995,
-                 ats_warmup_epochs=0):
+def run_training(*, epochs, dataset, seed, no_vfls, out_dir,
+                 vfls_tau=0.8, vfls_k=5,
+                 vfls_t_min=1.0, vfls_anneal_factor=0.995,
+                 vfls_warmup_epochs=0):
     """Run a single training experiment via subprocess."""
     cmd = [
-        sys.executable, str(SCRIPT_DIR / "gan_ats.py"),
+        sys.executable, str(SCRIPT_DIR / "gan_vfls.py"),
         "--epochs", str(epochs),
         "--dataset", dataset,
         "--seed", str(seed),
         "--out_dir", str(out_dir),
-        "--ats_tau", str(ats_tau),
-        "--ats_k", str(ats_k),
-        "--ats_t_min", str(ats_t_min),
-        "--ats_anneal_factor", str(ats_anneal_factor),
-        "--ats_warmup_epochs", str(ats_warmup_epochs),
+        "--vfls_tau", str(vfls_tau),
+        "--vfls_k", str(vfls_k),
+        "--vfls_t_min", str(vfls_t_min),
+        "--vfls_anneal_factor", str(vfls_anneal_factor),
+        "--vfls_warmup_epochs", str(vfls_warmup_epochs),
     ]
-    if no_ats:
-        cmd.append("--no_ats")
+    if no_vfls:
+        cmd.append("--no_vfls")
 
-    mode = "baseline" if no_ats else "ats"
+    mode = "baseline" if no_vfls else "vfls"
     label = f"{mode}/{dataset}/seed{seed}"
-    if not no_ats:
-        label += f"/tau{ats_tau}_k{ats_k}"
+    if not no_vfls:
+        label += f"/tau{vfls_tau}_k{vfls_k}"
 
     print(f"\n{'=' * 60}")
     print(f"  EXPERIMENT: {label}")
@@ -101,8 +101,8 @@ def collect_results(manifest_path: Path):
     print("-" * 56)
     for s in summary:
         fid_str = f"{s['fid']:.2f}" if s["fid"] is not None else "N/A"
-        tau_val = s.get("ats_tau")
-        k_val = s.get("ats_k")
+        tau_val = s.get("vfls_tau")
+        k_val = s.get("vfls_k")
         tau_str = "-" if tau_val is None else str(tau_val)
         k_str = "-" if k_val is None else str(k_val)
         print(
@@ -139,7 +139,7 @@ def collect_results(manifest_path: Path):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Run GAN-ATS 3-arm experiment suite")
+        description="Run GAN-VFLS 3-arm experiment suite")
     parser.add_argument("--epochs", type=int, default=20,
                         help="Training epochs per experiment")
     parser.add_argument("--seeds", type=int, nargs="+", default=[42, 123, 456],
@@ -173,30 +173,30 @@ def main():
     variants = [
         {
             "name": "baseline",
-            "no_ats": True,
-            "ats_tau": None,
-            "ats_k": None,
-            "ats_t_min": None,
-            "ats_anneal_factor": None,
-            "ats_warmup_epochs": 0,
+            "no_vfls": True,
+            "vfls_tau": None,
+            "vfls_k": None,
+            "vfls_t_min": None,
+            "vfls_anneal_factor": None,
+            "vfls_warmup_epochs": 0,
         },
         {
             "name": "fixed",
-            "no_ats": False,
-            "ats_tau": 0.8,
-            "ats_k": 5,
-            "ats_t_min": 1.0,
-            "ats_anneal_factor": 0.995,
-            "ats_warmup_epochs": 0,
+            "no_vfls": False,
+            "vfls_tau": 0.8,
+            "vfls_k": 5,
+            "vfls_t_min": 1.0,
+            "vfls_anneal_factor": 0.995,
+            "vfls_warmup_epochs": 0,
         },
         {
             "name": "warmup",
-            "no_ats": False,
-            "ats_tau": 0.8,
-            "ats_k": 5,
-            "ats_t_min": 1.0,
-            "ats_anneal_factor": 0.995,
-            "ats_warmup_epochs": args.warmup_epochs,
+            "no_vfls": False,
+            "vfls_tau": 0.8,
+            "vfls_k": 5,
+            "vfls_t_min": 1.0,
+            "vfls_anneal_factor": 0.995,
+            "vfls_warmup_epochs": args.warmup_epochs,
         },
     ]
 
@@ -209,26 +209,26 @@ def main():
                     epochs=args.epochs,
                     dataset=dataset,
                     seed=seed,
-                    no_ats=v["no_ats"],
+                    no_vfls=v["no_vfls"],
                     out_dir=str(out_dir),
-                    ats_tau=v["ats_tau"] if v["ats_tau"] is not None else 0.8,
-                    ats_k=v["ats_k"] if v["ats_k"] is not None else 5,
-                    ats_t_min=(v["ats_t_min"]
-                               if v["ats_t_min"] is not None else 1.0),
-                    ats_anneal_factor=(v["ats_anneal_factor"]
-                                       if v["ats_anneal_factor"] is not None else 0.995),
-                    ats_warmup_epochs=v["ats_warmup_epochs"],
+                    vfls_tau=v["vfls_tau"] if v["vfls_tau"] is not None else 0.8,
+                    vfls_k=v["vfls_k"] if v["vfls_k"] is not None else 5,
+                    vfls_t_min=(v["vfls_t_min"]
+                               if v["vfls_t_min"] is not None else 1.0),
+                    vfls_anneal_factor=(v["vfls_anneal_factor"]
+                                       if v["vfls_anneal_factor"] is not None else 0.995),
+                    vfls_warmup_epochs=v["vfls_warmup_epochs"],
                 )
                 experiments.append({
                     "mode": v["name"],
                     "dataset": dataset,
                     "seed": seed,
                     "out_dir": str(out_dir),
-                    "ats_tau": v["ats_tau"],
-                    "ats_k": v["ats_k"],
-                    "ats_t_min": v["ats_t_min"],
-                    "ats_anneal_factor": v["ats_anneal_factor"],
-                    "ats_warmup_epochs": v["ats_warmup_epochs"],
+                    "vfls_tau": v["vfls_tau"],
+                    "vfls_k": v["vfls_k"],
+                    "vfls_t_min": v["vfls_t_min"],
+                    "vfls_anneal_factor": v["vfls_anneal_factor"],
+                    "vfls_warmup_epochs": v["vfls_warmup_epochs"],
                 })
 
     # Save manifest

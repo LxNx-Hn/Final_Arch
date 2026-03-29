@@ -118,7 +118,7 @@ def main():
         )
 
     if args.cache_dir is None:
-        args.cache_dir = os.path.join(SCRIPT_DIR, "runs_ats", f"{args.dataset}_test_cache")
+        args.cache_dir = os.path.join(SCRIPT_DIR, "runs_vfls", f"{args.dataset}_test_cache")
 
     real_dir = export_test_images(args.cache_dir, limit=args.limit, dataset_name=args.dataset)
 

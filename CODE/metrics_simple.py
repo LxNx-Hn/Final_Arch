@@ -7,7 +7,7 @@ as a lightweight diversity estimate (does not require a reference dataset).
 Usage (Windows PowerShell)
 --------------------------
   python Soommang_TDAN_PoC\\metrics_simple.py `
-      --gen_dir Soommang_TDAN_PoC\\runs_ats\\fid_samples
+      --gen_dir Soommang_TDAN_PoC\\runs_vfls\\fid_samples
 """
 
 import argparse

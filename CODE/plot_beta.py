@@ -10,11 +10,11 @@ Generates 4-panel plots of training dynamics:
 Usage (Windows PowerShell)
 --------------------------
   # Single run
-  python plot_beta.py --log_path runs_ats/training_log.json
+  python plot_beta.py --log_path runs_vfls/training_log.json
 
-  # ATS vs Baseline comparison
+  # VFLS vs Baseline comparison
   python plot_beta.py `
-      --log_path runs_ats/training_log.json `
+      --log_path runs_vfls/training_log.json `
       --compare runs_baseline/training_log.json
 """
 
@@ -56,12 +56,12 @@ def plot_single(log: dict, out_path: str | None = None):
     loss_D = [s["loss_D"] for s in steps]
     loss_G = [s["loss_G"] for s in steps]
 
-    tau    = log["config"].get("ats_tau", 0.8)
-    mode   = "ATS" if not log["config"].get("no_ats", False) else "Baseline"
+    tau    = log["config"].get("vfls_tau", 0.8)
+    mode   = "VFLS" if not log["config"].get("no_vfls", False) else "Baseline"
     dataset = log["config"].get("dataset", "mnist").upper()
 
     fig, axes = plt.subplots(2, 2, figsize=(14, 10))
-    fig.suptitle(f"GAN-ATS Training Dynamics  ({mode}, {dataset})", fontsize=14)
+    fig.suptitle(f"GAN-VFLS Training Dynamics  ({mode}, {dataset})", fontsize=14)
 
     # Temperature T(t)
     axes[0, 0].plot(gs, T_vals, color="tab:red", linewidth=0.5, alpha=0.4)
@@ -126,18 +126,18 @@ def plot_single(log: dict, out_path: str | None = None):
 
 
 # ---------------------------------------------------------------------------
-# Comparison plot (ATS vs Baseline)
+# Comparison plot (VFLS vs Baseline)
 # ---------------------------------------------------------------------------
 
-def plot_comparison(log_ats: dict, log_baseline: dict,
+def plot_comparison(log_vfls: dict, log_baseline: dict,
                     out_path: str | None = None):
-    """Side-by-side comparison of ATS vs Baseline training dynamics."""
+    """Side-by-side comparison of VFLS vs Baseline training dynamics."""
     fig, axes = plt.subplots(2, 2, figsize=(14, 10))
-    dataset = log_ats["config"].get("dataset", "mnist").upper()
-    fig.suptitle(f"ATS vs Baseline Comparison  ({dataset})", fontsize=14)
+    dataset = log_vfls["config"].get("dataset", "mnist").upper()
+    fig.suptitle(f"VFLS vs Baseline Comparison  ({dataset})", fontsize=14)
 
     pairs = [
-        (log_ats,      "ATS",      "tab:red"),
+        (log_vfls,      "VFLS",      "tab:red"),
         (log_baseline, "Baseline", "tab:blue"),
     ]
 
@@ -165,7 +165,7 @@ def plot_comparison(log_ats: dict, log_baseline: dict,
         axes[1, 1].plot(gs_sm, _smooth(loss_G), color=color,
                         linewidth=1.2, label=f"{label} G", alpha=0.9)
 
-    tau = log_ats["config"].get("ats_tau", 0.8)
+    tau = log_vfls["config"].get("vfls_tau", 0.8)
     axes[0, 1].annotate(f"τ = {tau} (normalised S/S̄)",
                         xy=(0.02, 0.96), xycoords="axes fraction",
                         fontsize=9, color="gray", va="top")
@@ -193,9 +193,9 @@ def plot_comparison(log_ats: dict, log_baseline: dict,
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Plot GAN-ATS training dynamics from training_log.json")
+        description="Plot GAN-VFLS training dynamics from training_log.json")
     parser.add_argument("--log_path", type=str, required=True,
-                        help="Path to training_log.json (ATS run)")
+                        help="Path to training_log.json (VFLS run)")
     parser.add_argument("--compare",  type=str, default=None,
                         help="Path to baseline training_log.json for comparison")
     parser.add_argument("--out",      type=str, default=None,

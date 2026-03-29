@@ -1,14 +1,14 @@
 """
-gan_ats.py – Minimal DCGAN on MNIST with Adaptive Temperature Scaling (ATS).
+gan_vfls.py – Minimal DCGAN on MNIST with Adaptive Temperature Scaling (VFLS).
 
 Training output
 ---------------
-  runs_ats/epoch_<N>.png   – 8×8 grid of generated images
-  runs_ats/fid_samples/    – 10,000 individual PNGs for FID
+  runs_vfls/epoch_<N>.png   – 8×8 grid of generated images
+  runs_vfls/fid_samples/    – 10,000 individual PNGs for FID
 
 Windows usage
 -------------
-  python gan_ats.py --epochs 20
+  python gan_vfls.py --epochs 20
 """
 
 import argparse
@@ -30,7 +30,7 @@ from PIL import Image
 # ---------------------------------------------------------------------------
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_OUT = os.path.join(SCRIPT_DIR, "runs_ats")
+DEFAULT_OUT = os.path.join(SCRIPT_DIR, "runs_vfls")
 
 
 def set_seed(seed: int):
@@ -110,12 +110,12 @@ class Discriminator(nn.Module):
 
 
 # ---------------------------------------------------------------------------
-# ATS controller
+# VFLS controller
 # ---------------------------------------------------------------------------
 
-class ATSController:
+class VFLSController:
     """
-    Adaptive Temperature Scaling (ATS) controller.
+    Adaptive Temperature Scaling (VFLS) controller.
 
     Monitors S(t) = Var(D(G(z))), normalised by its exponential moving average
     S̄(t) to produce a scale-invariant collapse signal:
@@ -252,8 +252,8 @@ def train(args):
     fid_dir = os.path.join(args.out_dir, "fid_samples")
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    mode = "BASELINE (no ATS)" if args.no_ats else "ATS"
-    print(f"[gan_ats] device={device}  epochs={args.epochs}  mode={mode}"
+    mode = "BASELINE (no VFLS)" if args.no_vfls else "VFLS"
+    print(f"[gan_vfls] device={device}  epochs={args.epochs}  mode={mode}"
           f"  dataset={args.dataset}  seed={args.seed}")
 
     # ------------------------------------------------------------------
@@ -287,14 +287,14 @@ def train(args):
     opt_G = torch.optim.Adam(G.parameters(), lr=args.lr, betas=(0.5, 0.999))
     opt_D = torch.optim.Adam(D.parameters(), lr=args.lr, betas=(0.5, 0.999))
 
-    ats = (None if args.no_ats
-           else ATSController(
-               tau=args.ats_tau,
-               k=args.ats_k,
-               cooldown=args.ats_cooldown,
-               T_min=args.ats_t_min,
-               anneal_factor=args.ats_anneal_factor,
-               reheat_factor=args.ats_reheat_factor,
+    vfls = (None if args.no_vfls
+           else VFLSController(
+               tau=args.vfls_tau,
+               k=args.vfls_k,
+               cooldown=args.vfls_cooldown,
+               T_min=args.vfls_t_min,
+               anneal_factor=args.vfls_anneal_factor,
+               reheat_factor=args.vfls_reheat_factor,
            ))
 
     fixed_z = torch.randn(64, args.nz, 1, 1, device=device)
@@ -312,9 +312,9 @@ def train(args):
     # ------------------------------------------------------------------
     # Training loop
     # ------------------------------------------------------------------
-    ats_warmup_epochs = args.ats_warmup_epochs
+    vfls_warmup_epochs = args.vfls_warmup_epochs
     for epoch in range(1, args.epochs + 1):
-        ats_active = None if epoch <= ats_warmup_epochs else ats
+        vfls_active = None if epoch <= vfls_warmup_epochs else vfls
         for step, (real, _) in enumerate(loader):
             real = real.to(device)
             bs = real.size(0)
@@ -342,11 +342,11 @@ def train(args):
             fake = G(z)
             logits_fake_G = D(fake)
 
-            # ATS: update temperature from logits, scale for generator loss.
+            # VFLS: update temperature from logits, scale for generator loss.
             # step() returns (T, s_t) — no separate variance computation needed.
-            if ats_active is not None:
-                T, s_t = ats_active.step(logits_fake_G.detach())
-                logits_scaled = ats_active.scale(logits_fake_G)
+            if vfls_active is not None:
+                T, s_t = vfls_active.step(logits_fake_G.detach())
+                logits_scaled = vfls_active.scale(logits_fake_G)
             else:
                 T = 1.0
                 s_t = float(logits_fake_G.var().item())
@@ -368,7 +368,7 @@ def train(args):
             })
 
             if step % 200 == 0:
-                s_mean_str = (f"  S̄={ats_active._s_mean:.4f}" if ats_active else "")
+                s_mean_str = (f"  S̄={vfls_active._s_mean:.4f}" if vfls_active else "")
                 print(
                     f"  Epoch [{epoch}/{args.epochs}]  Step [{step}/{len(loader)}]"
                     f"  D={loss_D.item():.4f}  G={loss_G.item():.4f}"
@@ -380,7 +380,7 @@ def train(args):
             grid = G(fixed_z)
         grid_path = os.path.join(args.out_dir, f"epoch_{epoch:03d}.png")
         save_image(grid, grid_path, nrow=8, normalize=True, value_range=(-1, 1))
-        print(f"[gan_ats] Grid saved → {grid_path}")
+        print(f"[gan_vfls] Grid saved → {grid_path}")
 
     # ------------------------------------------------------------------
     # Post-training exports
@@ -390,7 +390,7 @@ def train(args):
     log_path = os.path.join(args.out_dir, "training_log.json")
     with open(log_path, "w") as f:
         json.dump(training_log, f, indent=2)
-    print(f"[gan_ats] Training log saved → {log_path}")
+    print(f"[gan_vfls] Training log saved → {log_path}")
 
     ckpt_path = os.path.join(args.out_dir, "checkpoint.pt")
     torch.save({
@@ -398,8 +398,8 @@ def train(args):
         "D_state_dict": D.state_dict(),
         "config": vars(args),
     }, ckpt_path)
-    print(f"[gan_ats] Checkpoint saved → {ckpt_path}")
-    print("[gan_ats] Training complete.")
+    print(f"[gan_vfls] Checkpoint saved → {ckpt_path}")
+    print("[gan_vfls] Training complete.")
 
 
 # ---------------------------------------------------------------------------
@@ -408,7 +408,7 @@ def train(args):
 
 def parse_args():
     p = argparse.ArgumentParser(
-        description="Train DCGAN with ATS on MNIST/FashionMNIST")
+        description="Train DCGAN with VFLS on MNIST/FashionMNIST")
     p.add_argument("--epochs",       type=int,   default=20)
     p.add_argument("--batch_size",   type=int,   default=128)
     p.add_argument("--nz",           type=int,   default=100,
@@ -421,28 +421,28 @@ def parse_args():
     p.add_argument("--seed",         type=int,   default=42)
     p.add_argument("--dataset",      type=str,   default="mnist",
                    choices=["mnist", "fashion"])
-    p.add_argument("--no_ats",       action="store_true",
-                   help="Disable ATS (baseline DCGAN)")
-    p.add_argument("--ats_warmup_epochs", type=int, default=0,
-                   help="Number of initial epochs to run without ATS")
+    p.add_argument("--no_vfls",       action="store_true",
+                   help="Disable VFLS (baseline DCGAN)")
+    p.add_argument("--vfls_warmup_epochs", type=int, default=0,
+                   help="Number of initial epochs to run without VFLS")
 
-    # ATS hyperparameters
-    p.add_argument("--ats_tau",          type=float, default=0.8,
+    # VFLS hyperparameters
+    p.add_argument("--vfls_tau",          type=float, default=0.8,
                    help=(
                        "Normalised variance threshold for reheat trigger. "
                        "τ = S(t)/S̄(t): current variance relative to its EMA. "
                        "0.8 means 'trigger if variance drops below 80%% of recent average'. "
                        "Recommended range: 0.5–0.95."
                    ))
-    p.add_argument("--ats_k",            type=int,   default=5,
+    p.add_argument("--vfls_k",            type=int,   default=5,
                    help="Consecutive low-variance steps before reheat")
-    p.add_argument("--ats_cooldown",     type=int,   default=20,
-                   help="Minimum steps between reheats")
-    p.add_argument("--ats_reheat_factor", type=float, default=1.3,
+    p.add_argument("--vfls_cooldown",     type=int,   default=20,
+                   help="Minimum steps between reheating events")
+    p.add_argument("--vfls_reheat_factor", type=float, default=1.3,
                    help="Reheat multiplier (T ← T × reheat_factor)")
-    p.add_argument("--ats_t_min", type=float, default=1.0,
-                   help="Minimum ATS temperature")
-    p.add_argument("--ats_anneal_factor", type=float, default=0.995,
+    p.add_argument("--vfls_t_min", type=float, default=1.0,
+                   help="Minimum VFLS temperature")
+    p.add_argument("--vfls_anneal_factor", type=float, default=0.995,
                    help="Cooling factor per step")
     return p.parse_args()
 
