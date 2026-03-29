@@ -25,7 +25,7 @@ def run_training(*, epochs, dataset, seed, no_ats, out_dir,
                  ats_warmup_epochs=0):
     """Run a single training experiment via subprocess."""
     cmd = [
-        sys.executable, str(SCRIPT_DIR / "tgan_ats.py"),
+        sys.executable, str(SCRIPT_DIR / "gan_ats.py"),
         "--epochs", str(epochs),
         "--dataset", dataset,
         "--seed", str(seed),

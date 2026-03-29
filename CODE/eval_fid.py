@@ -108,7 +108,7 @@ def main():
     if len(gen_images) < args.limit:
         raise SystemExit(
             f"Expected at least {args.limit} images in {gen_dir}, "
-            f"found {len(gen_images)}. Run tgan_ats.py first."
+            f"found {len(gen_images)}. Run gan_ats.py first."
         )
 
     real_dir = export_test_images(args.cache_dir, limit=args.limit,

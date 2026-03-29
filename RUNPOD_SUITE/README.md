@@ -1,147 +1,179 @@
-# RUNPOD_SUITE (GAN-ATS Benchmark)
+# RUNPOD_SUITE (GAN-VFLS Benchmark)
 
-RunPod GPU 환경에서 실행하는 **GAN-ATS 모델 패밀리 벤치마크 스위트**.  
-4개 베이스 모델(DCGAN, SNGAN, WGAN-GP, Diffusion-GAN)에 범용 ATS(적응형 온도 스케일링)를 결합한 **총 14개 모델 조합**을 다중 데이터셋 및 멀티 시드로 학습하고, FID/IS/KID 및 픽셀 공간 단위의 Precision/Recall/Diversity 등 **7가지 평가 지표**를 자동 산출합니다.
+RunPod GPU 환경에서 GAN 계열 모델을 일괄 학습/평가하는 벤치마크 스위트입니다.  
+선행 연구 기반 baseline(DCGAN, SNGAN, WGAN-GP, Diffusion-GAN 계열, ImprovedTeq 계열, DynGAN 계열)을 동일 조건에서 평가하고, VFLS 호환 4개 베이스(DCGAN, SNGAN, WGAN-GP, Diffusion-GAN)에 VFLS를 추가 적용해 비교합니다.
+
+주의: `diffusion_gan`, `dyngan`, `improvedteq`는 원 논문의 모든 구성요소를 재현한 full implementation이 아니라, 핵심 안정화 아이디어를 반영한 경량 비교 구현입니다.
+
+참고: 본 스위트는 VFLS 명명(`vfls_*`, `*_fixed`, `*_warmup`)을 기준으로 사용합니다.
 
 ---
 
-## 포함 모델 (총 14 조합)
+## 포함 모델 조합
 
-모든 아키텍처는 ATS 플러그인과 결합 가능하며, `base_model` + `ats_mode` (fixed/warmup/None) 조합으로 설정됩니다.
+| 베이스 모델 | 모드 조합 예시 | 설명 |
+|------|------|------|
+| `dcgan` | `dcgan`, `dcgan_fixed`, `dcgan_warmup` | 기본 구조 |
+| `sngan` | `sngan`, `sngan_fixed`, `sngan_warmup` | Spectral Normalization 적용 |
+| `wgan_gp` | `wgan_gp`, `wgan_gp_fixed`, `wgan_gp_warmup` | Wasserstein + Gradient Penalty |
+| `diffusion_gan` | `diffusion_gan`, `diffusion_gan_fixed`, `diffusion_gan_warmup` | Diffusion-GAN 영감의 입력 노이즈 스케줄(단순화) |
+| `improvedteq` | `improvedteq` | Improved Techniques 핵심 2요소 baseline (one-sided label smoothing + feature matching) |
+| `dyngan` | `dyngan` | DynGAN 영감의 동적 스케일 제어 proxy (클러스터링 미포함) |
 
-| 베이스 모델 | ATS 모드 조합 | 특징 |
-|------|------|-----------|
-| `dcgan` | `dcgan` (기본), `dcgan_fixed`, `dcgan_warmup` | Radford et al. 2015 기본 구조 |
-| `sngan` | `sngan` (기본), `sngan_fixed`, `sngan_warmup` | Spectral Normalization 적용 (Miyato et al.) |
-| `wgan_gp` | `wgan_gp` (기본), `wgan_gp_fixed`, `wgan_gp_warmup` | Wasserstein + Gradient Penalty 적용 |
-| `diffusion_gan` | `diffusion_gan` (기본), `diffusion_gan_fixed`, `diffusion_gan_warmup` | Instance noise injection 적용 |
-| `baseline` | `baseline`, `ats_fixed` | (레거시 호환용) 기본 MLP 계열 |
+탐색용 결합 실행(부록 전용): `improvedteq_fixed`, `improvedteq_warmup`, `dyngan_fixed`, `dyngan_warmup`.
+메인 비교용 3개 설정 파일에는 포함하지 않으며, `configs/suite_config_appendix.json`에서만 실행한다.
 
-## 포함 데이터셋
+---
 
-| 설정 | 데이터셋 및 목적 |
-|------|----------|
-| `suite_config_priority.json` | **우선 실행용**: CIFAR-10 기반 DCGAN / SNGAN 코어 성능 입증 |
-| `suite_config_budget20.json` | **저비용 빠른 테스트**: MNIST, Fashion-MNIST 중심 20에폭 |
-| `suite_config.json` | **Full 논문 벤치마크**: 전체 모델 및 데이터셋 장기 학습 |
+## 설정 파일
+
+| 파일 | 데이터셋 | 모델군 | 시드 | 전수 조합 수 | 출력 경로 | 용도 |
+|------|------|------|------|------:|------|------|
+| `configs/suite_config_priority.json` | cifar10 | DCGAN/SNGAN 3-arm (6개) | 3 | 18 | `outputs_priority` | 코어 성능 빠른 확인 |
+| `configs/suite_config_budget20.json` | mnist, fashion_mnist, cifar10 | 메인 모델군 (14개) | 3 | 126 | `outputs_budget20` | 중간 비용 검증 |
+| `configs/suite_config.json` | mnist, fashion_mnist, cifar10, svhn, celeba, tiny_imagenet | 메인 모델군 (14개) | 3 | 252 | `outputs` | 전체 벤치마크 |
+| `configs/suite_config_appendix.json` | cifar10 | 부록 결합군 (ImprovedTeq/DynGAN baseline+VFLS, 6개) | 3 | 18 | `outputs_appendix` | 부록/탐색 전용 |
+
+참고:
+- `run_suite.py`는 `dataset × model × seed` 전수 조합으로 실행한다.
+- `suite_config_appendix.json` 결과는 메인 기여 표가 아니라 부록 표/분석에 사용한다.
+
+---
 
 ## 평가 지표
-| 지표 | 설명 | 방향 |
+
+| 지표 | 의미 | 방향 |
 |------|------|------|
-| FID | Fréchet Inception Distance | ↓ 낮을수록 좋음 |
-| IS | Inception Score | ↑ 높을수록 좋음 |
-| KID | Kernel Inception Distance | ↓ 낮을수록 좋음 |
-| Pixel P/R | 픽셀 공간 k-NN 기반 Precision/Recall | ↑ 품질 및 다양성 직관적 평가 |
-| Diversity L2 | 생성 이미지 간 L2 픽셀 다양성 | ↑ 높을수록 다양함 |
-| D/G Loss | Discriminator/Generator loss | — |
+| FID | Fréchet Inception Distance | 낮을수록 좋음 |
+| IS | Inception Score | 높을수록 좋음 |
+| KID | Kernel Inception Distance | 낮을수록 좋음 |
+| Pixel Precision/Recall | 픽셀 공간 k-NN 기반 품질/커버리지 | 높을수록 좋음 |
+| Diversity L2 | 생성 이미지 간 L2 다양성 | 높을수록 좋음 |
 
 ---
 
-## 빠른 시작 (RunPod 가이드)
+## 빠른 시작
 
-### 1. 런팟 환경 설정 (터미널)
+### 1) 설치
 
 ```bash
-cd /workspace
-# 로컬에서 압축한 RUNPOD_SUITE.zip 업로드 후 압축 해제
-unzip RUNPOD_SUITE.zip
-cd RUNPOD_SUITE
+cd /workspace/RUNPOD_SUITE
 pip install -r requirements.txt
 ```
 
-### 2. 우선 타겟 실험 실행 (권장 — CIFAR-10 코어 증명용)
-
-가장 핵심이 되는 논문 테이블 작성을 위해 DCGAN/SNGAN 기반 ATS 성능을 확인합니다.
+### 2) 우선 실험 (코어)
 
 ```bash
 python scripts/run_suite.py --config configs/suite_config_priority.json
 ```
 
-### 3. 전체 벤치마크 실행 (장시간 소요)
+### 3) 중간 범위 실험
+
+```bash
+python scripts/run_suite.py --config configs/suite_config_budget20.json
+```
+
+### 4) 전체 실험
 
 ```bash
 python scripts/run_suite.py --config configs/suite_config.json
 ```
 
+### 5) 부록 전용 결합 실험
+
+```bash
+python scripts/run_suite.py --config configs/suite_config_appendix.json
+```
+
 ---
 
-## 실행 결과물
+## 데이터셋 준비 주의사항
 
-실행이 완료되면 아래 구조로 결과가 자동 집계됩니다:
+- MNIST/Fashion-MNIST/CIFAR-10은 자동 다운로드됩니다.
+- Tiny-ImageNet은 수동 다운로드가 필요할 수 있습니다.
+- CelebA는 원본 호스팅 제한으로 다운로드 실패가 발생할 수 있습니다.
 
+예시(필요 시):
+
+```bash
+cd /workspace/RUNPOD_SUITE/data
+wget http://cs231n.stanford.edu/tiny-imagenet-200.zip
+unzip tiny-imagenet-200.zip && rm tiny-imagenet-200.zip
 ```
+
+---
+
+## 출력 구조
+
+```text
 outputs/
-├── manifest.json                       # 전체 실행 목록
-├── final_log.json                      # 전체 로그 (runs + aggregate)
-├── final_montage.png                   # 모든 생성 이미지(rep.png) 합본
-├── RESULTS_SUMMARY.md                  # 최종 마크다운 결과 테이블 ★ (이걸 논문에 사용)
+├── manifest.json
+├── final_log.json
+├── final_montage.png
+├── RESULTS_SUMMARY.md
 └── runs/
-    └── <model>__<dataset>__seed<N>/    # 각 실행별 폴더 (체크포인트, fid_samples 포함)
+    └── <model>__<dataset>__seed<N>/
 ```
 
 ---
 
-## 설정 파일 주요 파라미터
+## 주요 파라미터
 
 ```jsonc
 {
-  // 기본 설정
-  "epochs": 20,              // 학습 에폭 수
+  "epochs": 100,
   "batch_size": 128,
   "image_size": 64,
-  "seeds": [42],             // 반복 실험용 시드 목록
+  "seeds": [42, 123, 456],
 
-  // WGAN-GP (Gulrajani 2017)
-  "wgan_gp_lambda": 10.0,    // Gradient Penalty 계수
-  "wgan_n_critic": 5,        // critic 업데이트 횟수/generator step
+  "wgan_gp_lambda": 10.0,
+  "wgan_n_critic": 5,
 
-  // Label Smoothing
   "label_smoothing": {
-    "enabled": true,
-    "real": 0.9,              // tdan_baseline/fixed/warmup에 적용
-    "fake": 0.1
+    "enabled": false,
+    "real": 0.9,
+    "fake": 0.0
   },
 
-  // ATS (Adaptive Temperature Scaling)
-  "ats_tau": 0.8,             // 분산 임계값 (S_norm < τ → reheat)
-  "ats_k": 5,                 // 연속 low-variance step 수
-  "ats_cooldown": 20,         // reheat 간 최소 간격
-  "ats_anneal_factor": 0.995, // 냉각 계수
-  "ats_reheat_factor": 1.3,   // 가열 배수
-  "ats_warmup_epochs": 5,     // tdan_warmup 전용 워밍업 에폭
+  "vfls_tau": 0.8,
+  "vfls_k": 5,
+  "vfls_cooldown": 20,
+  "vfls_scale_down_factor": 0.995,
+  "vfls_scale_up_factor": 1.3,
+  "vfls_warmup_epochs": 5,
 
-  // Diffusion GAN
   "diffusion_noise_start": 0.2,
   "diffusion_noise_end": 0.0,
 
-  // DynGAN
-  "dyngan_init_temperature": 1.0,
-
-  // FID 계산
-  "fid_n_samples": 10000     // FID/IS/KID 계산용 샘플 수
+  "fid_n_samples": 10000
 }
 ```
 
+VFLS 키 설명:
+
+- `vfls_tau`, `vfls_k`, `vfls_cooldown`: 분산 저하 감지/반응 조건
+- `vfls_scale_down_factor`, `vfls_scale_up_factor`: 스케일 조정 강도
+- `vfls_warmup_epochs`: warmup 모드에서 VFLS 활성화 지연 구간
+- `label_smoothing`: 메인 3-arm 비교에서는 비활성화하여 VFLS 효과를 분리함
+- `improvedteq`: Improved Techniques의 일부 핵심 설정(one-sided label smoothing + feature matching)을 사용함
+- `dyngan`: DynGAN의 동적 개입 아이디어를 반영한 proxy 구현으로, 원 논문의 클러스터링 파이프라인은 포함하지 않음
+
 ---
 
-## 개별 모델 단독 실행
-
-특정 모델/데이터셋만 학습하려면:
+## 단일 실행 예시
 
 ```bash
 python trainers/train_gan_family.py \
   --config configs/suite_config_budget20.json \
   --dataset mnist \
-  --model tdan_warmup \
+  --model dcgan_warmup \
   --seed 42 \
-  --out_dir ./outputs_test/tdan_warmup__mnist__seed42
+  --out_dir ./outputs_test/dcgan_warmup__mnist__seed42
 ```
 
 ---
 
-## 결과 재집계 (학습 없이)
-
-이미 학습된 결과만 다시 집계하려면:
+## 결과 재집계
 
 ```bash
 python scripts/aggregate_outputs.py \
@@ -154,25 +186,8 @@ python scripts/aggregate_outputs.py \
 ## 의존성
 
 - Python 3.8+
-- PyTorch (GPU 권장)
+- PyTorch
 - torchvision
 - Pillow
 - numpy
-- **torch-fidelity** (FID/IS/KID/Precision/Recall 계산)
-
-```bash
-pip install -r requirements.txt
-```
-
----
-
-## 논문 참조
-
-| 모델 | 논문 |
-|------|------|
-| DCGAN | Radford et al., "Unsupervised Representation Learning with Deep Convolutional Generative Adversarial Networks", 2015 |
-| WGAN-GP | Gulrajani et al., "Improved Training of Wasserstein GANs", NeurIPS 2017 |
-| SNGAN | Miyato et al., "Spectral Normalization for Generative Adversarial Networks", ICLR 2018 |
-| Diffusion-GAN | Wang et al., "Diffusion-GAN: Training GANs with Diffusion", ICLR 2023 |
-| DynGAN | "DynGAN: Solving Mode Collapse with Dynamic Clustering", IEEE TPAMI 2024 |
-| Improved Techniques | Salimans et al., "Improved Techniques for Training GANs", NeurIPS 2016 |
+- torch-fidelity

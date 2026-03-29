@@ -1,132 +1,109 @@
-# GAN-ATS Proof-of-Concept (PoC)
+# GAN-VFLS Proof-of-Concept (PoC)
 
-Minimal DCGAN on MNIST with an **Adaptive Temperature Scaling (ATS)** controller.  
-Trains a generator / discriminator pair and exports 10,000 PNG samples for FID evaluation.
+MNIST 기반 최소 DCGAN 실험 코드입니다. 핵심 아이디어는 생성자 업데이트 경로에서만 판별자 로짓을 동적으로 스케일링하는 **VFLS(Variance-Feedback Logit Scaling)** 입니다.
 
----
-
-## Prerequisites
-
-- Windows 10 / 11 with **Python 3.10+** installed and on PATH.
-- An internet connection (first run downloads MNIST automatically).
+참고: 코드/설정의 일부 파일명과 키(`gan_ats.py`, `ats_*`, `tdan_*`)는 레거시 이름을 유지합니다. 이 문서에서는 해당 기능을 VFLS로 통일해 설명합니다.
 
 ---
 
-## 1 – Create a virtual environment
+## 1. 환경 준비
 
-```powershell
+```bash
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+source .venv/bin/activate
+pip install -r CODE/requirements.txt
 ```
 
 ---
 
-## 2 – Install dependencies
+## 2. 단일 학습 실행
 
-```powershell
-pip install -r requirements.txt
+```bash
+python CODE/gan_ats.py --epochs 20 --seed 42
+```
+
+기본 출력 경로:
+
+- `CODE/runs_ats/epoch_<N>.png`: 에폭별 샘플 그리드
+- `CODE/runs_ats/fid_samples/`: FID 계산용 10,000장 PNG
+- `CODE/runs_ats/training_log.json`: 스케일 계수/분산/손실 로그
+- `CODE/runs_ats/checkpoint.pt`: 체크포인트
+
+비교용 베이스라인(스케일 제어 비활성):
+
+```bash
+python CODE/gan_ats.py \
+  --epochs 20 \
+  --seed 42 \
+  --no_ats \
+  --out_dir CODE/runs_baseline
+```
+
+Fashion-MNIST 실행:
+
+```bash
+python CODE/gan_ats.py \
+  --epochs 20 \
+  --seed 42 \
+  --dataset fashion \
+  --out_dir CODE/runs_ats_fashion
 ```
 
 ---
 
-## 3 – Train and export samples
+## 3. FID 계산
 
-```powershell
-python gan_ats.py --epochs 20 --seed 42
+```bash
+python CODE/eval_fid.py \
+  --gen_dir CODE/runs_ats/fid_samples \
+  --limit 10000
 ```
 
-After training you will find:
+첫 실행 시 테스트 이미지 캐시를 자동 생성합니다.
 
-| Path | Contents |
-|------|----------|
-| `runs_ats\` | Grid PNG images saved every epoch |
-| `runs_ats\fid_samples\` | 10,000 individual PNGs `gen_00000.png` … `gen_09999.png` |
-| `runs_ats\training_log.json` | Step-by-step T(t), S(t), losses |
-| `runs_ats\checkpoint.pt` | Model checkpoint |
+---
 
-Additional flags:
+## 4. 보조 지표
 
-```powershell
-python tgan_ats.py --help
+```bash
+python CODE/metrics_simple.py --gen_dir CODE/runs_ats/fid_samples
 ```
 
-### 3b – Train Baseline (no ATS) for comparison
+생성 샘플 간 평균 pairwise L2 다양성 값을 출력합니다.
 
-```powershell
-python gan_ats.py --epochs 20 --seed 42 --no_ats `
-    --out_dir runs_baseline
-```
+---
 
-### 3c – Train on Fashion-MNIST
+## 5. 학습 로그 시각화
 
-```powershell
-python gan_ats.py --epochs 20 --seed 42 --dataset fashion `
-    --out_dir runs_ats_fashion
+```bash
+# 단일 실행
+python CODE/plot_beta.py --log_path CODE/runs_ats/training_log.json
+
+# 비교 실행
+python CODE/plot_beta.py \
+  --log_path CODE/runs_ats/training_log.json \
+  --compare CODE/runs_baseline/training_log.json
 ```
 
 ---
 
-## 4 – Evaluate FID
+## 6. 실험 스위트
 
-```powershell
-python eval_fid.py `
-    --gen_dir runs_ats\fid_samples `
-    --limit 10000
-```
-
-The script caches the 10,000 MNIST test images under  
-`runs_ats\mnist_test_cache\` on first run, then prints the FID score.
+`CODE/run_experiments.py`를 통해 다중 시드/다중 데이터셋 실행 및 결과 집계를 자동화할 수 있습니다.
 
 ---
 
-## 5 – Optional diversity metric
+## 7. 구현 핵심
 
-```powershell
-python metrics_simple.py `
-    --gen_dir runs_ats\fid_samples
-```
-
-Prints mean pairwise L2 diversity over a random subset of generated images.
+- 판별자 출력은 sigmoid 이전의 raw logit이며, 손실은 `BCEWithLogitsLoss`를 사용합니다.
+- VFLS 컨트롤러는 `S(t) = Var(D(G(z)))`를 EMA로 정규화해 스케일 계수 조정 신호로 사용합니다.
+- 스케일 조정은 생성자 업데이트 경로에만 적용됩니다.
 
 ---
 
-## 6 – Visualise β(t) training dynamics
+## 8. 문서 안내
 
-```powershell
-# Single run
-python plot_beta.py `
-    --log_path runs_ats\training_log.json
-
-# ATS vs Baseline comparison
-python plot_beta.py `
-    --log_path runs_ats\training_log.json `
-    --compare runs_baseline\training_log.json
-```
-
----
-
-## 7 – Run full experiment suite
-
-```powershell
-# Full: 3 seeds × 2 datasets × {baseline, ATS} + τ×k sensitivity grid
-python run_experiments.py --epochs 20
-
-# Quick test (1 seed, no sensitivity):
-python run_experiments.py --epochs 5 --quick
-
-# Collect results only (after experiments have finished):
-python run_experiments.py --collect_only
-```
-
-This produces a `results/` folder with FID scores, training logs, and an aggregated
-summary table reporting mean ± std across seeds.
-
----
-
-## Notes
-
-- The discriminator outputs raw **logits** (no sigmoid); loss uses `BCEWithLogitsLoss`.
-- The ATS controller monitors `S(t) = Var(D(G(z)))` and either anneals temperature or reheats it (with cooldown) to keep the training signal stable.
-- See `Final.md` for the formal academic paper write-up.
-- See `math_foundations.md` for detailed mathematical derivations.
-- See `explain.md` for a highly intuitive project overview and explanation.
+- `docs/Final.md`: 제출용 원고
+- `docs/math_foundations.md`: 수학적 정리
+- `docs/explain.md`: 직관 중심 설명
+- `docs/간소화_발표용.md`: 발표용 축약본

@@ -1,21 +1,23 @@
 """
-train_gan_family.py – Paper-faithful GAN family benchmark trainer.
+train_gan_family.py – GAN family benchmark trainer (paper-inspired).
 
-Base models (original papers):
-  - dcgan         : Radford et al. 2015  (DCGAN)
-  - wgan_gp       : Gulrajani et al. 2017 (WGAN with Gradient Penalty)
-  - sngan         : Miyato et al. 2018   (Spectral Normalization GAN)
-  - diffusion_gan : Wang et al. 2023     (Diffusion-GAN, simplified instance noise)
-  - dyngan        : DynGAN (dynamic clustering + threshold-based reheat)
-  - improvedteq   : Salimans et al. 2016 (Feature Matching + One-sided Label Smoothing)
+Base models:
+    - dcgan         : Radford et al. 2015 (DCGAN)
+    - wgan_gp       : Gulrajani et al. 2017 (WGAN with Gradient Penalty)
+    - sngan         : Miyato et al. 2018 (Spectral Normalization GAN)
+    - diffusion_gan : Diffusion-GAN-inspired input-noise schedule (simplified)
+    - dyngan        : DynGAN-inspired dynamic-temperature proxy (no clustering module)
+    - improvedteq   : Improved Techniques subset (Feature Matching + One-sided Label Smoothing)
 
-ATS plug-in variants (append _fixed or _warmup to any compatible base model):
-  - dcgan_fixed, dcgan_warmup (= tdan_fixed, tdan_warmup)
+Note:
+    Some baselines are simplified proxies and do not reimplement every component
+    from the original papers. Main claims should be interpreted accordingly.
+
+VFLS plug-in variants (append _fixed or _warmup to any compatible base model):
+    - dcgan_fixed, dcgan_warmup
   - sngan_fixed, sngan_warmup
   - wgan_gp_fixed, wgan_gp_warmup
   - diffusion_gan_fixed, diffusion_gan_warmup
-
-Legacy aliases: tdan_fixed → dcgan_fixed, tdan_warmup → dcgan_warmup
 """
 
 import argparse
@@ -71,31 +73,88 @@ def load_config(path):
         return json.load(f)
 
 
+VFLS_COMPATIBLE_BASES = {
+    "dcgan",
+    "sngan",
+    "wgan_gp",
+    "diffusion_gan",
+    # Experimental combo support (for appendix / exploratory tests)
+    "improvedteq",
+    "dyngan",
+}
+
+BASE_MODELS = {
+    "dcgan",
+    "sngan",
+    "wgan_gp",
+    "diffusion_gan",
+    "improvedteq",
+    "dyngan",
+}
+
+
 def parse_model_name(name):
-    """Parse model name into (base_model, ats_mode).
+    """Parse model name into (base_model, vfls_mode, overrides).
 
     Examples:
-        'dcgan'           → ('dcgan', None)
-        'sngan_fixed'     → ('sngan', 'fixed')
-        'wgan_gp_warmup'  → ('wgan_gp', 'warmup')
-        'tdan_fixed'      → ('dcgan', 'fixed')   # legacy alias
-        'tdan_warmup'     → ('dcgan', 'warmup')   # legacy alias
-        'diffusion_gan_fixed' → ('diffusion_gan', 'fixed')
+        'dcgan'                → ('dcgan', None, {})
+        'sngan_fixed'          → ('sngan', 'fixed', {})
+        'wgan_gp_warmup'       → ('wgan_gp', 'warmup', {})
+        'dcgan_fixed_tau0.5'   → ('dcgan', 'fixed', {'vfls_tau': 0.5})
+        'diffusion_gan_fixed'  → ('diffusion_gan', 'fixed', {})
+        'improvedteq_fixed'    → ('improvedteq', 'fixed', {})
+        'dyngan_warmup'        → ('dyngan', 'warmup', {})
     """
-    # Legacy TDAN aliases
-    if name == 'tdan_fixed':
-        return 'dcgan', 'fixed'
-    if name == 'tdan_warmup':
-        return 'dcgan', 'warmup'
-
-    # Check for ATS suffix
+    # Check for VFLS suffix
     for suffix in ('_warmup', '_fixed'):
-        if name.endswith(suffix):
-            base = name[:-len(suffix)]
-            mode = suffix[1:]  # strip leading underscore
-            return base, mode
+        if suffix in name:
+            base, tail = name.split(suffix, 1)
+            mode = suffix[1:]
 
-    return name, None
+            # Valid forms: <base><suffix> or <base><suffix>_<modifiers>
+            if tail and not tail.startswith('_'):
+                raise ValueError(
+                    f"Invalid model name '{name}'. Expected '{base}{suffix}' "
+                    f"or '{base}{suffix}_<modifier>'."
+                )
+
+            if base not in VFLS_COMPATIBLE_BASES:
+                raise ValueError(
+                    f"Model '{name}' is invalid: '{base}' does not support "
+                    f"VFLS suffixes (_fixed/_warmup). "
+                    f"Allowed bases: {sorted(VFLS_COMPATIBLE_BASES)}"
+                )
+            
+            # Handle ablation overrides like _fixed_tau0.5
+            overrides = {}
+            if tail.startswith('_'):
+                modifiers = tail.split('_')[1:]
+                for m in modifiers:
+                    if m.startswith('tau'):
+                        overrides['vfls_tau'] = float(m[3:])
+                    elif m.startswith('scaleup'):
+                        overrides['vfls_scale_up_factor'] = float(m[7:])
+                    elif m.startswith('scaledown'):
+                        overrides['vfls_scale_down_factor'] = float(m[9:])
+                    elif m.startswith('up'):
+                        overrides['vfls_scale_up_factor'] = float(m[2:])
+                    elif m.startswith('down'):
+                        overrides['vfls_scale_down_factor'] = float(m[4:])
+                    elif m:
+                        raise ValueError(
+                            f"Unknown modifier '{m}' in model '{name}'. "
+                            "Supported modifiers: tau<num>, up<num>/scaleup<num>, "
+                            "down<num>/scaledown<num>."
+                        )
+            
+            return base, mode, overrides
+
+    if name not in BASE_MODELS:
+        raise ValueError(
+            f"Unknown model '{name}'. Allowed base models: {sorted(BASE_MODELS)}"
+        )
+
+    return name, None, {}
 
 
 # ---------------------------------------------------------------------------
@@ -317,26 +376,26 @@ def gradient_penalty(D, real, fake, device):
 
 
 # ---------------------------------------------------------------------------
-# ATS Controller (full version from CODE/tgan_ats.py — with cooldown)
+# VFLS Controller (variance-feedback logit scaling)
 # ---------------------------------------------------------------------------
 
-class ATSController:
+class VFLSController:
     """
-    Adaptive Temperature Scaling (ATS) controller for TDAN.
+    Variance-Feedback Logit Scaling (VFLS) controller.
 
     Monitors S(t) = Var(D(G(z))), normalised by EMA to produce scale-
     invariant collapse signal: S_norm(t) = S(t) / S̄(t).
 
-    - Reheat: S_norm < τ for k consecutive steps AND cooldown elapsed
-              → T ← min(T × r_heat, T_max)
-    - Anneal: otherwise → T ← max(T × r_cool, T_min)
+    - Scale-up: S_norm < τ for k consecutive steps AND cooldown elapsed
+                → T ← min(T × up_factor, T_max)
+    - Scale-down: otherwise → T ← max(T × down_factor, T_min)
     """
 
     def __init__(
         self,
         tau=0.8, k=5, cooldown=20,
         T_init=1.0, T_min=1.0, T_max=2.0,
-        anneal_factor=0.995, reheat_factor=1.3,
+        scale_down_factor=0.995, scale_up_factor=1.3,
         ema_decay=0.95,
     ):
         self.tau = tau
@@ -345,11 +404,11 @@ class ATSController:
         self.T = T_init
         self.T_min = T_min
         self.T_max = T_max
-        self.anneal_factor = anneal_factor
-        self.reheat_factor = reheat_factor
+        self.scale_down_factor = scale_down_factor
+        self.scale_up_factor = scale_up_factor
         self.ema_decay = ema_decay
         self._low_count = 0
-        self._steps_since_reheat = cooldown  # start ready
+        self._steps_since_scale_up = cooldown  # start ready
         self._s_mean = None
 
     def step(self, logits_fake):
@@ -365,13 +424,13 @@ class ATSController:
         else:
             self._low_count = 0
 
-        if self._low_count >= self.k and self._steps_since_reheat >= self.cooldown:
-            self.T = min(self.T * self.reheat_factor, self.T_max)
+        if self._low_count >= self.k and self._steps_since_scale_up >= self.cooldown:
+            self.T = min(self.T * self.scale_up_factor, self.T_max)
             self._low_count = 0
-            self._steps_since_reheat = 0
+            self._steps_since_scale_up = 0
         else:
-            self.T = max(self.T * self.anneal_factor, self.T_min)
-            self._steps_since_reheat += 1
+            self.T = max(self.T * self.scale_down_factor, self.T_min)
+            self._steps_since_scale_up += 1
 
         return self.T, s
 
@@ -380,30 +439,30 @@ class ATSController:
 
 
 # ---------------------------------------------------------------------------
-# DynGAN Controller (distinct from ATS — more aggressive, mode-collapse focused)
+# DynGAN Controller (distinct from VFLS — more aggressive, mode-collapse focused)
 # Per DynGAN (IEEE TPAMI 2024): detects collapsed samples via
-# discriminator output thresholding → triggers strong reheat
+# discriminator output thresholding → triggers strong scale-up
 # ---------------------------------------------------------------------------
 
 class DynGANController:
     """Dynamic temperature controller inspired by DynGAN framework.
     Uses discriminator output statistics to detect mode collapse indicators
-    and applies aggressive reheat when detected."""
+    and applies aggressive scale-up when detected."""
 
     def __init__(
         self,
         collapse_threshold=0.7,  # threshold for collapse detection
         T_init=1.0, T_min=1.0, T_max=3.0,
-        anneal_factor=0.99,       # faster annealing than ATS
-        reheat_factor=1.5,        # stronger reheat than ATS
+        scale_down_factor=0.99,   # faster down-scaling than VFLS
+        scale_up_factor=1.5,      # stronger up-scaling than VFLS
         window_size=10,
     ):
         self.collapse_threshold = collapse_threshold
         self.T = T_init
         self.T_min = T_min
         self.T_max = T_max
-        self.anneal_factor = anneal_factor
-        self.reheat_factor = reheat_factor
+        self.scale_down_factor = scale_down_factor
+        self.scale_up_factor = scale_up_factor
         self.window_size = window_size
         self._d_fake_history = []
 
@@ -422,9 +481,9 @@ class DynGANController:
 
         # Low diversity in discriminator outputs → possible mode collapse
         if recent_div < self.collapse_threshold * 0.1:
-            self.T = min(self.T * self.reheat_factor, self.T_max)
+            self.T = min(self.T * self.scale_up_factor, self.T_max)
         else:
-            self.T = max(self.T * self.anneal_factor, self.T_min)
+            self.T = max(self.T * self.scale_down_factor, self.T_min)
 
         return self.T
 
@@ -647,8 +706,8 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
 
     zdim = 128
 
-    # ---- Parse model name into base architecture + ATS mode ----
-    base_model, ats_mode = parse_model_name(model_name)
+    # ---- Parse model name into base architecture + VFLS mode ----
+    base_model, vfls_mode, name_overrides = parse_model_name(model_name)
 
     # ---- Build model-specific architecture (based on base_model) ----
     G = Generator(nz=zdim).to(device)
@@ -681,46 +740,68 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
     ls_enabled = ls.get("enabled", False)
 
     # Label smoothing policy:
-    # - Base models without ATS: use their paper defaults (1.0/0.0)
-    # - improvedteq: one-sided smoothing (real=0.9, fake=0.0 per Salimans 2016)
-    # - Any model with ATS (_fixed/_warmup): apply config label smoothing
+    # - improvedteq baseline keeps one-sided smoothing (real=0.9, fake=0.0)
+    # - other baselines and VFLS arms use hard labels to isolate VFLS effect
+    # - WGAN-GP family has no BCE target labels in critic objective
     if base_model == "improvedteq":
         # Salimans 2016: one-sided smoothing, fake stays 0.0
         real_lbl = 0.9
         fake_lbl = 0.0
-    elif ats_mode is not None and ls_enabled:
-        # ATS-augmented model: label smoothing is part of the technique
-        real_lbl = ls["real"]
-        fake_lbl = ls["fake"]
     else:
-        # Pure base model — no label smoothing
+        # Baselines and VFLS arms
         real_lbl = 1.0
         fake_lbl = 0.0
 
+    if ls_enabled and base_model != "improvedteq":
+        print(
+            "[policy] label_smoothing is reserved for improvedteq baseline; "
+            "ignored for this run to keep VFLS attribution clean."
+        )
+
     # ---- Temperature controllers ----
-    ats = None
+    vfls = None
     dyngan_ctl = None
 
-    if ats_mode is not None:
-        # ATS controller for any base model with _fixed or _warmup suffix
-        ats = ATSController(
-            tau=cfg.get("ats_tau", 0.8),
-            k=cfg.get("ats_k", 5),
-            cooldown=cfg.get("ats_cooldown", 20),
-            T_init=1.0, T_min=1.0, T_max=2.0,
-            anneal_factor=cfg.get("ats_anneal_factor", 0.995),
-            reheat_factor=cfg.get("ats_reheat_factor", 1.3),
+    if vfls_mode is not None:
+        # VFLS controller for any base model with _fixed or _warmup suffix
+        vfls_params = {
+            "tau": cfg.get("vfls_tau", 0.8),
+            "k": cfg.get("vfls_k", 5),
+            "cooldown": cfg.get("vfls_cooldown", 20),
+            "T_init": 1.0, "T_min": 1.0, "T_max": 2.0,
+            "scale_down_factor": cfg.get("vfls_scale_down_factor", 0.995),
+            "scale_up_factor": cfg.get("vfls_scale_up_factor", 1.3),
+        }
+        # Apply name-based overrides (ablation support)
+        vfls_params.update(name_overrides)
+
+        vfls = VFLSController(
+            tau=vfls_params["tau"],
+            k=vfls_params["k"],
+            cooldown=vfls_params["cooldown"],
+            T_init=vfls_params["T_init"],
+            T_min=vfls_params["T_min"],
+            T_max=vfls_params["T_max"],
+            scale_down_factor=vfls_params["scale_down_factor"],
+            scale_up_factor=vfls_params["scale_up_factor"],
         )
-    elif base_model == "dyngan":
+
+    if base_model == "dyngan":
         dyngan_ctl = DynGANController(
             collapse_threshold=0.7,
             T_init=cfg.get("dyngan_init_temperature", 1.0),
             T_min=1.0, T_max=3.0,
-            anneal_factor=0.99,
-            reheat_factor=1.5,
+            scale_down_factor=0.99,
+            scale_up_factor=1.5,
         )
 
-    warmup_epochs = cfg.get("ats_warmup_epochs", 5)
+    if vfls_mode is not None and base_model in {"improvedteq", "dyngan"}:
+        print(
+            f"[policy] running experimental combo: {base_model}+VFLS({vfls_mode}). "
+            "Treat results as exploratory/appendix analysis."
+        )
+
+    warmup_epochs = cfg.get("vfls_warmup_epochs", 5)
     n_critic = cfg.get("wgan_n_critic", 5)  # WGAN-GP paper: 5
     gp_lambda = cfg.get("wgan_gp_lambda", 10.0)
 
@@ -736,18 +817,18 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
 
     # ---- Training Loop ----
     for epoch in range(cfg["epochs"]):
-        # Diffusion GAN: linearly anneal noise sigma
+        # Diffusion GAN: linearly decay noise sigma
         sigma_start = cfg.get("diffusion_noise_start", 0.2)
         sigma_end = cfg.get("diffusion_noise_end", 0.0)
         frac = epoch / max(1, cfg["epochs"] - 1)
         sigma = sigma_start + (sigma_end - sigma_start) * frac
 
-        # ATS activation: fixed = always on, warmup = on after warmup_epochs
-        ats_active = None
-        if ats_mode == "fixed":
-            ats_active = ats
-        elif ats_mode == "warmup" and epoch >= warmup_epochs:
-            ats_active = ats
+        # VFLS activation: fixed = always on, warmup = on after warmup_epochs
+        vfls_active = None
+        if vfls_mode == "fixed":
+            vfls_active = vfls
+        elif vfls_mode == "warmup" and epoch >= warmup_epochs:
+            vfls_active = vfls
 
         for step_i, (real, _) in enumerate(loader):
             real = real.to(device)
@@ -772,9 +853,9 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 z = torch.randn(bs, zdim, 1, 1, device=device)
                 fake = G(z)
                 d_fake_g = D(fake)
-                if ats_active is not None:
-                    T, s_t = ats_active.step(d_fake_g.detach())
-                    g_loss = -(ats_active.scale(d_fake_g)).mean()
+                if vfls_active is not None:
+                    T, s_t = vfls_active.step(d_fake_g.detach())
+                    g_loss = -(vfls_active.scale(d_fake_g)).mean()
                 else:
                     g_loss = -d_fake_g.mean()
                 g_loss.backward()
@@ -803,13 +884,13 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 noise_fake_g = torch.clamp(
                     fake + sigma * torch.randn_like(fake), -1, 1)
                 d_fake_g = D(noise_fake_g)
-                if ats_active is not None:
-                    T, s_t = ats_active.step(d_fake_g.detach())
-                    g_logits = ats_active.scale(d_fake_g)
+                if vfls_active is not None:
+                    T, s_t = vfls_active.step(d_fake_g.detach())
+                    g_logits = vfls_active.scale(d_fake_g)
                 else:
                     g_logits = d_fake_g
                 g_loss = bce(g_logits,
-                             torch.full((bs,), real_lbl, device=device))
+                             torch.full((bs,), 1.0, device=device))
                 g_loss.backward()
                 opt_G.step()
 
@@ -834,7 +915,19 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 feat_real = D.get_features(real).detach()
                 feat_fake = D.get_features(fake)
                 # L2 distance between mean feature activations
-                g_loss = ((feat_real.mean(0) - feat_fake.mean(0)) ** 2).sum()
+                feat_loss = ((feat_real.mean(0) - feat_fake.mean(0)) ** 2).sum()
+
+                if vfls_active is not None:
+                    # Experimental combo: feature matching + VFLS-scaled BCE auxiliary term
+                    d_fake_g = D(fake)
+                    T, s_t = vfls_active.step(d_fake_g.detach())
+                    g_logits = vfls_active.scale(d_fake_g)
+                    aux_w = cfg.get("improvedteq_vfls_aux_weight", 0.5)
+                    adv_aux = bce(g_logits, torch.full((bs,), 1.0, device=device))
+                    g_loss = feat_loss + aux_w * adv_aux
+                else:
+                    g_loss = feat_loss
+
                 g_loss.backward()
                 opt_G.step()
 
@@ -859,12 +952,18 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 d_fake_g = D(fake)
                 T = dyngan_ctl.step(d_fake_g.detach())
                 g_logits = dyngan_ctl.scale(d_fake_g)
+
+                if vfls_active is not None:
+                    # Experimental combo: apply VFLS after DynGAN scaling
+                    T, s_t = vfls_active.step(g_logits.detach())
+                    g_logits = vfls_active.scale(g_logits)
+
                 g_loss = bce(g_logits,
-                             torch.full((bs,), real_lbl, device=device))
+                             torch.full((bs,), 1.0, device=device))
                 g_loss.backward()
                 opt_G.step()
 
-            # === DCGAN / SNGAN (+ optional ATS) ===
+            # === DCGAN / SNGAN (+ optional VFLS) ===
             else:
                 # D step
                 opt_D.zero_grad()
@@ -884,18 +983,18 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 fake = G(z)
                 d_fake_g = D(fake)
 
-                if ats_active is not None:
-                    # ATS-augmented model
-                    T, s_t = ats_active.step(d_fake_g.detach())
-                    logits_scaled = ats_active.scale(d_fake_g)
+                if vfls_active is not None:
+                    # VFLS-augmented model
+                    T, s_t = vfls_active.step(d_fake_g.detach())
+                    logits_scaled = vfls_active.scale(d_fake_g)
                     g_loss = bce(
                         logits_scaled,
-                        torch.full((bs,), real_lbl, device=device))
+                        torch.full((bs,), 1.0, device=device))
                 else:
                     # Pure base model (DCGAN / SNGAN)
                     g_loss = bce(
                         d_fake_g,
-                        torch.full((bs,), real_lbl, device=device))
+                        torch.full((bs,), 1.0, device=device))
 
                 g_loss.backward()
                 opt_G.step()
@@ -907,9 +1006,13 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
             # Get current T and S for logging
             T_log = 1.0
             S_log = 0.0
-            if ats_active is not None:
-                T_log = ats_active.T
-                S_log = ats_active._s_mean or 0.0
+            if vfls_active is not None and dyngan_ctl is not None and base_model == "dyngan":
+                # Effective total scale for dyngan+VFLS experimental combo
+                T_log = vfls_active.T * dyngan_ctl.T
+                S_log = vfls_active._s_mean or 0.0
+            elif vfls_active is not None:
+                T_log = vfls_active.T
+                S_log = vfls_active._s_mean or 0.0
             elif dyngan_ctl is not None:
                 T_log = dyngan_ctl.T
 
@@ -942,7 +1045,10 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
     export_fid_samples(G, device, zdim, str(fid_dir), n=n_fid)
 
     # ---- Export real images for reference ----
-    real_cache_dir = Path(cfg["data_root"]).resolve() / f"{dataset_name}_real_cache"
+    real_cache_dir = (
+        Path(cfg["data_root"]).resolve()
+        / f"{dataset_name}_{image_size}px_real_cache"
+    )
     export_real_images(ds, str(real_cache_dir), n=n_fid)
 
     # ---- Compute metrics ----
@@ -969,9 +1075,18 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
     run_log = {
         "dataset": dataset_name,
         "model": model_name,
+        "base_model": base_model,
+        "vfls_mode": vfls_mode,
+        "experimental_combo": bool(
+            vfls_mode is not None and base_model in {"improvedteq", "dyngan"}
+        ),
         "seed": seed,
         "epochs": cfg["epochs"],
         "label_smoothing": cfg["label_smoothing"],
+        "effective_labels": {
+            "real": real_lbl,
+            "fake": fake_lbl,
+        },
         "final_d_loss": d_last,
         "final_g_loss": g_last,
         "fid": metrics["fid"],

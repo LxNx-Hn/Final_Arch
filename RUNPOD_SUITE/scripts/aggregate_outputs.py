@@ -123,11 +123,14 @@ def make_montage(rows, out_path: Path):
     canvas.save(out_path)
 
 
-def _fmt(val, decimals=4):
-    """Format a metric value for markdown table."""
+def _fmt(val, std_val=None, decimals=4):
+    """Format a metric value for markdown table with optional std."""
     if val is None:
         return "N/A"
-    return f"{val:.{decimals}f}"
+    main = f"{val:.{decimals}f}"
+    if std_val is not None and not math.isnan(std_val):
+        return f"{main} ± {std_val:.{decimals}f}"
+    return main
 
 
 def write_md(agg, out_md: Path):
@@ -152,14 +155,14 @@ def write_md(agg, out_md: Path):
             r["model"],
             r["dataset"],
             str(r["n"]),
-            _fmt(r.get("final_d_loss_mean")),
-            _fmt(r.get("final_g_loss_mean")),
-            _fmt(r.get("fid_mean"), 2),
-            _fmt(r.get("is_mean_mean"), 2),
-            _fmt(r.get("kid_mean_mean"), 4),
-            _fmt(r.get("pixel_precision_mean"), 4),
-            _fmt(r.get("pixel_recall_mean"), 4),
-            _fmt(r.get("diversity_l2_mean"), 2),
+            _fmt(r.get("final_d_loss_mean"), r.get("final_d_loss_std")),
+            _fmt(r.get("final_g_loss_mean"), r.get("final_g_loss_std")),
+            _fmt(r.get("fid_mean"), r.get("fid_std"), 2),
+            _fmt(r.get("is_mean_mean"), r.get("is_mean_std"), 2),
+            _fmt(r.get("kid_mean_mean"), r.get("kid_mean_std"), 4),
+            _fmt(r.get("pixel_precision_mean"), r.get("pixel_precision_std"), 4),
+            _fmt(r.get("pixel_recall_mean"), r.get("pixel_recall_std"), 4),
+            _fmt(r.get("diversity_l2_mean"), r.get("diversity_l2_std"), 2),
         ]
         lines.append("| " + " | ".join(cols) + " |")
 
@@ -171,7 +174,7 @@ def write_md(agg, out_md: Path):
         lines.append(f"## {ds}")
         lines.append("")
         lines.append(
-            "| Model | FID↓ | IS↑ | KID↓ | Prec↑ | Recall↑ |"
+            "| Model | FID↓ | IS↑ | KID↓ | pxPrec↑ | pxRec↑ |"
         )
         lines.append("|---|---:|---:|---:|---:|---:|")
         ds_rows = [r for r in agg if r["dataset"] == ds]
@@ -180,11 +183,11 @@ def write_md(agg, out_md: Path):
         for r in ds_rows:
             lines.append(
                 f"| {r['model']} "
-                f"| {_fmt(r.get('fid_mean'), 2)} "
-                f"| {_fmt(r.get('is_mean_mean'), 2)} "
-                f"| {_fmt(r.get('kid_mean_mean'), 4)} "
-                f"| {_fmt(r.get('precision_mean'), 4)} "
-                f"| {_fmt(r.get('recall_mean'), 4)} |"
+                f"| {_fmt(r.get('fid_mean'), r.get('fid_std'), 2)} "
+                f"| {_fmt(r.get('is_mean_mean'), r.get('is_mean_std'), 2)} "
+                f"| {_fmt(r.get('kid_mean_mean'), r.get('kid_mean_std'), 4)} "
+                f"| {_fmt(r.get('pixel_precision_mean'), r.get('pixel_precision_std'), 4)} "
+                f"| {_fmt(r.get('pixel_recall_mean'), r.get('pixel_recall_std'), 4)} |"
             )
         lines.append("")
 
