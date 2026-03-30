@@ -34,7 +34,8 @@ $$
 여기서 $c_t \ge 1$은 시점 $t$의 스케일 계수다. 적용 후 손실은 다음과 같다.
 
 $$
-\mathcal{L}_{G,c}(\ell) = -\log\sigma\left(\frac{\ell}{c_t}\right)
+\mathcal{L}_{G,c}^{\text{comp}}(\ell)
+= c_t\cdot\left[-\log\sigma\left(\frac{\ell}{c_t}\right)\right]
 $$
 
 이 식은 BCE 기반 계열(DCGAN, SNGAN, Diffusion-GAN)의 직접 유도식이며, WGAN-GP 계열에서는 생성자 목적함수 형태에 맞춰 같은 제어 원칙으로 확장 적용한다.
@@ -51,12 +52,12 @@ $$
 로짓 미분은 아래처럼 계산된다.
 
 $$
-\frac{\partial \mathcal{L}_{G,c}}{\partial \ell}
+\frac{\partial \mathcal{L}_{G,c}^{\text{comp}}}{\partial \ell}
 =
-\frac{1}{c_t}\left(\sigma\left(\frac{\ell}{c_t}\right)-1\right)
+\sigma\left(\frac{\ell}{c_t}\right)-1
 $$
 
-$c_t$가 커지면 입력 $\ell/c_t$의 절대값이 줄어들어, 과도한 포화 구간의 영향을 완화할 수 있다. 결과적으로 생성자 업데이트가 특정 구간에서 더 안정적으로 유지되는 경향이 나타난다.
+$c_t$가 커지면 입력 $\ell/c_t$의 절대값이 줄어들어 과도한 포화 구간의 영향을 완화한다. 동시에 손실 앞의 보정 계수 $c_t$가 전체 기울기 크기를 유지해, 스케일 제어가 형태 조절 신호로 작동하도록 만든다.
 
 ---
 
@@ -66,7 +67,7 @@ VFLS는 가짜 샘플 로짓 분산을 감시해 $c_t$를 자동으로 조정한
 
 1. 분산 측정:
 $$
-S_t = \mathrm{Var}(\ell_{\text{fake},t})
+S_t = \log\left(1 + \mathrm{Var}(\ell_{\text{fake},t})\right)
 $$
 
 2. EMA 기준값:
@@ -76,7 +77,7 @@ $$
 
 3. 정규화 신호:
 $$
-S_{\text{norm},t} = \frac{S_t}{\bar S_t + \epsilon}
+S_{\text{norm},t} = \mathrm{clip}\left(\frac{S_t}{\bar S_t + \epsilon}, 0, s_{\max}\right)
 $$
 
 4. 제어 규칙:
@@ -90,13 +91,10 @@ $$
 
 ## 5. 구현에서의 대응 관계
 
-- 학습 코드: `CODE/gan_ats.py`
-- 패밀리 학습 코드: `RUNPOD_SUITE/trainers/train_gan_family.py`
+- 단일 PoC 코드: `CODE/gan_vfls.py`
+- 패밀리 벤치마크 코드: `RUNPOD_SUITE/trainers/train_gan_family.py`
 
-레거시 명칭 안내:
-
-1. 파일명/옵션에 `ats`가 남아 있어도 문서상의 의미는 VFLS다.
-2. RUNPOD 스위트 설정 키는 `vfls_tau`, `vfls_k`, `vfls_cooldown`, `vfls_scale_down_factor`, `vfls_scale_up_factor`, `vfls_warmup_epochs`로 통일한다.
+RUNPOD 스위트 설정 키는 `vfls_tau`, `vfls_k`, `vfls_cooldown`, `vfls_scale_down_factor`, `vfls_scale_up_factor`, `vfls_warmup_epochs`를 사용한다.
 
 ---
 

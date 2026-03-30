@@ -18,11 +18,12 @@
 | $x=G(z)$ | 생성 샘플 |
 | $\ell = D(x)$ | 판별자 raw logit |
 | $c_t$ | 시점 $t$의 로짓 스케일 계수 ($c_t \ge 1$) |
-| $S_t$ | 가짜 샘플 로짓 분산 |
+| $S_t$ | 가짜 샘플 로짓 로그-분산 신호 |
 | $\bar S_t$ | 분산 EMA 기준값 |
 | $\tau$ | 정규화 분산 임계값 |
 | $k$ | 연속 저분산 카운트 임계치 |
 | $\alpha_{\text{up}},\alpha_{\text{down}}$ | 스케일 증폭/감소 계수 |
+| $s_{\max}$ | 정규화 신호 상한 |
 
 문서에서는 논문 기호를 $c_t$로 통일한다. 구현 코드에서 같은 역할을 하는 레거시 변수명은 `T`다.
 
@@ -39,7 +40,8 @@ $$
 VFLS를 적용하면 생성자 경로에서만:
 
 $$
-\mathcal{L}_{G,c}(\ell) = -\log\sigma\left(\frac{\ell}{c_t}\right)
+\mathcal{L}_{G,c}^{\mathrm{comp}}(\ell)
+= c_t\cdot\left[-\log\sigma\left(\frac{\ell}{c_t}\right)\right]
 $$
 
 위 식은 BCE 기반 계열(DCGAN, SNGAN, Diffusion-GAN)에 대한 직접 유도식이다. WGAN-GP 계열은 생성자 목적이 $-\mathbb{E}[D(G(z))]$이므로, 구현에서는 같은 제어 원칙(생성자 경로 출력만 스케일링)을 유지한 확장형으로 적용한다.
@@ -53,14 +55,14 @@ $$
 ### 3.1. 1차 미분
 
 $$
-\frac{\partial \mathcal{L}_{G,c}}{\partial \ell}
+=\frac{\partial \mathcal{L}_{G,c}^{\mathrm{comp}}}{\partial \ell}
 =
-\frac{1}{c_t}\left(\sigma\left(\frac{\ell}{c_t}\right)-1\right)
+\sigma\left(\frac{\ell}{c_t}\right)-1
 $$
 
 이 식에서 관찰할 점은 두 가지다.
 
-1. 계수 $1/c_t$에 의해 전체 크기 스케일이 조정된다.
+1. 손실 앞의 계수 $c_t$가 전체 기울기 크기를 보정한다.
 2. 입력 $\ell/c_t$가 완만해져 포화 영역 진입 속도가 달라진다.
 
 ### 3.2. 시그모이드 미분
@@ -83,7 +85,7 @@ $|\ell|$가 큰 구간에서 $c_t$를 키우면 입력 절대값이 작아져 �
 가짜 샘플 로짓 분산을 상태량으로 둔다.
 
 $$
-S_t = \mathrm{Var}(\ell_{\text{fake},t})
+S_t = \log\left(1 + \mathrm{Var}(\ell_{\text{fake},t})\right)
 $$
 
 EMA 기준값:
@@ -95,7 +97,7 @@ $$
 정규화 신호:
 
 $$
-S_{\text{norm},t} = \frac{S_t}{\bar S_t + \epsilon}
+S_{\text{norm},t} = \mathrm{clip}\left(\frac{S_t}{\bar S_t + \epsilon}, 0, s_{\max}\right)
 $$
 
 ### 4.2. 전이 규칙
@@ -117,9 +119,9 @@ $$
 ### 4.3. 의사코드
 
 ```text
-observe S_t = Var(logits_fake)
+observe S_t = log(1 + Var(logits_fake))
 update EMA S_bar_t
-S_norm = S_t / (S_bar_t + eps)
+S_norm = clip(S_t / (S_bar_t + eps), 0, s_max)
 
 if S_norm < tau:
     low_count += 1
@@ -147,6 +149,7 @@ else:
 | cooldown | 반응 간격 제한 | 과잉 제어 방지 |
 | $\alpha_{\text{up}}$ | 즉각적 증폭 강도 | 급락 구간 대응 속도 |
 | $\alpha_{\text{down}}$ | 평시 감소 속도 | 장기 수렴 성향 |
+| $s_{\max}$ | 신호 상한 | 배치 이상치 증폭 억제 |
 
 ---
 
@@ -154,14 +157,15 @@ else:
 
 | 문서 기호 | 구현 변수(레거시) | 위치 |
 |------|------|------|
-| $\ell$ | `logits_fake_G` | `CODE/gan_ats.py` |
-| $\ell/c_t$ | `controller.scale(logits_fake_G)` | `CODE/gan_ats.py` |
-| $S_t$ | `logits_fake.var()` | `CODE/gan_ats.py` |
-| $\bar S_t$ | `self._s_mean` | `CODE/gan_ats.py` |
-| $\tau, k$ | `self.tau`, `self.k` | `CODE/gan_ats.py` |
-| cooldown | `self.cooldown` | `CODE/gan_ats.py` |
+| $\ell$ | `d_fake_g` | `RUNPOD_SUITE/trainers/train_gan_family.py` |
+| $\ell/c_t$ | `self.scale(logits)` | `RUNPOD_SUITE/trainers/train_gan_family.py` |
+| $\mathcal{L}_{G,c}^{\mathrm{comp}}$ | `bce_generator_loss()` | `RUNPOD_SUITE/trainers/train_gan_family.py` |
+| $S_t$ | `log1p(var(logits_fake))` | `RUNPOD_SUITE/trainers/train_gan_family.py` |
+| $\bar S_t$ | `self._s_mean` | `RUNPOD_SUITE/trainers/train_gan_family.py` |
+| $\tau, k$ | `self.tau`, `self.k` | `RUNPOD_SUITE/trainers/train_gan_family.py` |
+| cooldown | `self.cooldown` | `RUNPOD_SUITE/trainers/train_gan_family.py` |
 
-동일한 구조가 `RUNPOD_SUITE/trainers/train_gan_family.py`에도 반영되어 있다.
+본 문서의 구현 대응표는 벤치마크 구현(`RUNPOD_SUITE/trainers/train_gan_family.py`)을 기준으로 한다.
 
 ---
 

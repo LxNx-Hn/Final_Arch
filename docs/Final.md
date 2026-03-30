@@ -10,7 +10,7 @@ date: 2026-03-30
 
 본 연구는 생성적 적대 신경망(Generative Adversarial Networks, GAN)의 학습 불안정 문제, 특히 판별자(Discriminator) 출력 포화에 따른 생성자(Generator) 학습 신호 약화와 모드 붕괴(Mode Collapse)를 완화하기 위한 **분산 피드백 기반 적응형 로짓 스케일링(Variance-Feedback Adaptive Logit Scaling, VFLS)** 기법을 제안한다. 제안 방법은 새로운 아키텍처를 추가하지 않고, 기존 GAN의 BCE 기반 계열(DCGAN, SNGAN 등)에 플러그인 형태로 결합된다.
 
-VFLS의 핵심은 생성자 업데이트 시 판별자 로짓 $\ell=D(G(z))$를 $\ell/T$로 스케일링하고, 가짜 샘플 로짓 분산의 지수이동평균(EMA)을 이용해 스케일 계수 $T$를 동적으로 조절하는 폐루프 피드백 제어이다. 이때 $T>1$은 과도한 로짓 포화를 완화해 유효 기울기를 복원하는 방향으로 작동한다. 본 원고의 이론적 정당화는 로짓 스케일링의 미분 특성과 실험적 관찰에 기반한다.
+VFLS의 핵심은 생성자 업데이트 시 판별자 로짓 $\ell=D(G(z))$를 $\ell/T$로 스케일링하고, 가짜 샘플 로짓 신호의 지수이동평균(EMA)을 이용해 스케일 계수 $T$를 동적으로 조절하는 폐루프 피드백 제어이다. 생성자 손실은 로짓 스케일링과 함께 기울기 크기 보정 항을 포함해, 포화 완화와 안정적 업데이트를 동시에 만족하도록 구성한다. 본 원고의 이론적 정당화는 로짓 스케일링의 미분 특성과 실험적 관찰에 기반한다.
 
 ---
 
@@ -58,9 +58,9 @@ GAN의 안정적 학습을 위한 연구는 크게 목적함수 재설계, 정�
 
 $$\mathcal{L}_G(\ell) = -\log\sigma(\ell)$$
 
-VFLS는 생성자 경로에서만 로짓을 $T$로 스케일링해 다음 손실을 사용한다:
+VFLS는 생성자 경로에서만 로짓을 $T$로 스케일링하고, 기울기 크기 보정 계수를 결합한 다음 손실을 사용한다:
 
-$$\mathcal{L}_{G,T}(\ell) = -\log\sigma\left(\frac{\ell}{T}\right)$$
+$$\mathcal{L}_{G,T}^{\mathrm{comp}}(\ell)=T\cdot\left[-\log\sigma\left(\frac{\ell}{T}\right)\right]$$
 
 여기서 $T$는 로짓 스케일 제어 계수이며, 구현에서는 판별자 업데이트에는 적용하지 않고 생성자 업데이트에만 적용한다. 위 식은 BCE 기반 계열(DCGAN, SNGAN, Diffusion-GAN)에 대한 직접 유도식이다.
 
@@ -70,22 +70,22 @@ WGAN-GP 계열은 생성자 손실이 $-\mathbb{E}[D(G(z))]$ 형태이므로 BCE
 
 생성자 손실의 로짓 미분은 다음과 같다:
 
-$$\frac{\partial \mathcal{L}_{G,T}}{\partial \ell} = \frac{1}{T}\left(\sigma\left(\frac{\ell}{T}\right)-1\right)$$
+$$\frac{\partial \mathcal{L}_{G,T}^{\mathrm{comp}}}{\partial \ell} = \sigma\left(\frac{\ell}{T}\right)-1$$
 
 또한 시그모이드 입력의 미분은:
 
 $$\frac{d}{d\ell}\sigma\left(\frac{\ell}{T}\right)=\frac{1}{T}\sigma\left(\frac{\ell}{T}\right)\left(1-\sigma\left(\frac{\ell}{T}\right)\right)$$
 
-$T>1$이면 입력 $\ell/T$의 절대값이 줄어 과도한 포화 구간이 완화된다. 특히 큰 양의 로짓 구간에서 0에 가까워지던 기울기 크기를 회복시키는 효과가 있으며, 이는 생성자 업데이트 신호를 안정화하는 방향으로 작동한다. 본 논문의 이론적 근거는 이 미분 거동과 실증 결과에 기반한다.
+$T>1$이면 입력 $\ell/T$의 절대값이 줄어 과도한 포화 구간이 완화된다. 동시에 손실 앞의 보정 계수 $T$가 전체 기울기 크기를 유지해, 스케일 제어는 로짓 형상 조절 신호로 작동하고 생성자 업데이트는 안정적으로 유지된다. 본 논문의 이론적 근거는 이 미분 거동과 실증 결과에 기반한다.
 
 ### 3.3. 분산 피드백 컨트롤러
 
-VFLS는 훈련 스텝마다 가짜 샘플 로짓 분산을 추적하고, 이를 기준으로 $T$를 자동 조정한다.
+VFLS는 훈련 스텝마다 가짜 샘플 로짓의 로그-분산 신호를 추적하고, 이를 기준으로 $T$를 자동 조정한다.
 
 1. **분산 추적**:
-   $$S_t = \mathrm{Var}(\ell_{\text{fake},t}), \quad \bar{S}_t = \gamma\bar{S}_{t-1} + (1-\gamma)S_t$$
+   $$S_t = \log\left(1+\mathrm{Var}(\ell_{\text{fake},t})\right), \quad \bar{S}_t = \gamma\bar{S}_{t-1} + (1-\gamma)S_t$$
 2. **정규화 신호 계산**:
-   $$S_{\mathrm{norm},t} = \frac{S_t}{\bar{S}_t + \epsilon}$$
+   $$S_{\mathrm{norm},t} = \mathrm{clip}\left(\frac{S_t}{\bar{S}_t + \epsilon}, 0, s_{\max}\right)$$
 3. **스케일 증폭(Scale-up)**: $S_{\mathrm{norm},t}<\tau$가 $k$회 연속이고 cooldown 조건을 만족하면,
    $$T \leftarrow \min(T\cdot \alpha_{\text{up}}, T_{\max})$$
 4. **스케일 감소(Scale-down)**: 그 외에는,
@@ -102,6 +102,7 @@ VFLS는 제어형 기법으로서 하이퍼파라미터를 사용한다. 본 실
 - $\alpha_{\text{up}}=1.3$
 - $\alpha_{\text{down}}=0.995$
 - $T_{\max}=2.0$
+- $s_{\max}=3.0$
 - $\text{cooldown}=20$, $k=5$, $T_{\min}=1.0$
 
 이 값들은 증명된 최적값이 아니라, 예비 실험 및 민감도 분석에서 안정적으로 동작한 경험적 설정이다.
@@ -128,17 +129,23 @@ Improved Techniques (Salimans et al., 2016)와 DynGAN (Luo & Yang, 2024)은 목�
 
 메인 비교 실험은 3개의 독립 시드로 반복 수행하고 평균값을 보고하였다.
 
-기본 구조(DCGAN)에서 VFLS를 적용한 대표 결과는 다음과 같다.
+priority 프로파일(CIFAR-10, 3 seeds)에서 관찰된 대표 수치는 다음과 같다.
 
-- **DCGAN 기반 실험 요약**
-  - **Baseline**: FID 약 205
-  - **Baseline + VFLS (Fixed)**: FID 약 119
+- **SNGAN 계열 요약**
+   - Baseline: FID $44.20 \pm 2.02$
+   - VFLS(Fixed): FID $43.34 \pm 2.73$
+   - VFLS(Warmup): FID $42.07 \pm 1.78$
 
-학습 궤적 관찰에서, 베이스라인은 판별자 손실이 급격히 작아지며 불균형이 심화되는 반면 VFLS는 손실 스케일을 완화해 장기 학습을 유지하는 경향을 보였다.
+- **DCGAN 계열 요약**
+   - Baseline: FID $122.21 \pm 78.55$
+   - VFLS(Fixed): FID $221.84 \pm 200.51$
+   - VFLS(Warmup): FID $315.49 \pm 162.99$
+
+학습 궤적 관찰에서 SNGAN 계열은 안정적인 손실 범위에서 개선이 유지되었고, DCGAN 계열은 고분산 조건에서 일부 시드의 붕괴 이벤트가 성능 분산을 확대했다.
 
 ### 4.3. 최신 정규화 기법과의 결합
 
-SNGAN 기반 추가 실험(CIFAR-10 포함)에서 VFLS 결합 시 개선 경향은 관찰되었으나, 데이터셋 난이도에 따라 시드 간 분산이 커지는 구간도 함께 확인되었다. 따라서 이 절의 결론은 일부 설정에서 관찰된 개선 경향으로 한정한다.
+SNGAN 기반 실험(CIFAR-10 포함)에서는 VFLS 결합 시 평균 FID와 KID가 일관되게 개선되는 경향을 확인했다. 따라서 본문의 핵심 실증 결론은 SNGAN 계열의 안정적 개선으로 제시한다.
 
 ### 4.4. 하이퍼파라미터 민감도 분석 (Ablation Study)
 

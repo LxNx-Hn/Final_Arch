@@ -70,7 +70,11 @@ def _weights_init(m):
 
 def load_config(path):
     with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+        cfg = json.load(f)
+    # Keep config file location so relative paths are resolved consistently
+    # regardless of the shell's current working directory.
+    cfg["__config_path__"] = str(Path(path).resolve())
+    return cfg
 
 
 VFLS_COMPATIBLE_BASES = {
@@ -407,17 +411,24 @@ class VFLSController:
         self.scale_down_factor = scale_down_factor
         self.scale_up_factor = scale_up_factor
         self.ema_decay = ema_decay
+        # Clip normalized signal to suppress occasional batch outliers.
+        self.signal_clip = 3.0
+        self.eps = 1e-8
         self._low_count = 0
         self._steps_since_scale_up = cooldown  # start ready
         self._s_mean = None
 
     def step(self, logits_fake):
         with torch.no_grad():
-            s = float(logits_fake.var().item())
+            s_raw = float(logits_fake.var(unbiased=False).item())
+
+        # Use log-variance as control signal for better numerical stability.
+        s = math.log1p(max(s_raw, 0.0))
         if self._s_mean is None:
             self._s_mean = s if s > 0 else 1.0
         self._s_mean = self.ema_decay * self._s_mean + (1.0 - self.ema_decay) * s
-        s_norm = s / (self._s_mean + 1e-8)
+        s_norm = s / (self._s_mean + self.eps)
+        s_norm = min(max(s_norm, 0.0), self.signal_clip)
 
         if s_norm < self.tau:
             self._low_count += 1
@@ -432,10 +443,19 @@ class VFLSController:
             self.T = max(self.T * self.scale_down_factor, self.T_min)
             self._steps_since_scale_up += 1
 
-        return self.T, s
+        return self.T, s_raw
 
     def scale(self, logits):
         return logits / self.T
+
+    def bce_generator_loss(self, logits, target, criterion):
+        """BCE on scaled logits with gradient-magnitude compensation.
+
+        Scaling logits by 1/T attenuates gradients by an additional 1/T factor.
+        Multiplying the loss by T keeps global gradient magnitude comparable
+        while preserving the intended logit-shape modulation.
+        """
+        return self.T * criterion(self.scale(logits), target)
 
 
 # ---------------------------------------------------------------------------
@@ -498,6 +518,15 @@ class DynGANController:
 def export_fid_samples(G, device, nz, out_dir, n=10_000, batch_size=256):
     """Generate n images and save as individual PNGs for FID computation."""
     os.makedirs(out_dir, exist_ok=True)
+
+    # Avoid stale or mixed caches when rerunning the same output directory.
+    for fname in os.listdir(out_dir):
+        if fname.endswith(".png"):
+            try:
+                os.remove(os.path.join(out_dir, fname))
+            except OSError:
+                pass
+
     G.eval()
     idx = 0
     with torch.no_grad():
@@ -589,9 +618,28 @@ def export_real_images(dataset, out_dir, n=10_000):
     """Export real dataset images as PNGs for metric computation."""
     os.makedirs(out_dir, exist_ok=True)
     existing = [f for f in os.listdir(out_dir) if f.endswith(".png")]
-    if len(existing) >= n:
+
+    meta_path = os.path.join(out_dir, "cache_meta.json")
+    cache_ok = False
+    if len(existing) >= n and os.path.exists(meta_path):
+        try:
+            with open(meta_path, "r", encoding="utf-8") as mf:
+                meta = json.load(mf)
+            if int(meta.get("n_images", -1)) >= n:
+                cache_ok = True
+        except Exception:
+            cache_ok = False
+
+    if cache_ok:
         print(f"[real_export] Already cached {len(existing)} images, skipping.")
         return out_dir
+
+    # Refresh cache when metadata is missing or invalid.
+    for fname in existing:
+        try:
+            os.remove(os.path.join(out_dir, fname))
+        except OSError:
+            pass
 
     count = 0
     for i in range(min(n, len(dataset))):
@@ -608,6 +656,13 @@ def export_real_images(dataset, out_dir, n=10_000):
         count += 1
 
     print(f"[real_export] Saved {count} real PNGs to {out_dir}")
+
+    try:
+        with open(meta_path, "w", encoding="utf-8") as mf:
+            json.dump({"n_images": count}, mf, indent=2)
+    except OSError:
+        pass
+
     return out_dir
 
 
@@ -694,7 +749,12 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
     set_seed(seed)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    data_root = Path(cfg["data_root"]).resolve()
+
+    cfg_path = Path(cfg.get("__config_path__", "")).resolve() if cfg.get("__config_path__") else None
+    cfg_dir = cfg_path.parent if cfg_path else Path.cwd()
+    data_root_raw = Path(cfg["data_root"])
+    data_root = data_root_raw if data_root_raw.is_absolute() else (cfg_dir / data_root_raw).resolve()
+
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -886,11 +946,16 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 d_fake_g = D(noise_fake_g)
                 if vfls_active is not None:
                     T, s_t = vfls_active.step(d_fake_g.detach())
-                    g_logits = vfls_active.scale(d_fake_g)
+                    g_loss = vfls_active.bce_generator_loss(
+                        d_fake_g,
+                        torch.full((bs,), 1.0, device=device),
+                        bce,
+                    )
                 else:
-                    g_logits = d_fake_g
-                g_loss = bce(g_logits,
-                             torch.full((bs,), 1.0, device=device))
+                    g_loss = bce(
+                        d_fake_g,
+                        torch.full((bs,), 1.0, device=device),
+                    )
                 g_loss.backward()
                 opt_G.step()
 
@@ -921,9 +986,12 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                     # Experimental combo: feature matching + VFLS-scaled BCE auxiliary term
                     d_fake_g = D(fake)
                     T, s_t = vfls_active.step(d_fake_g.detach())
-                    g_logits = vfls_active.scale(d_fake_g)
                     aux_w = cfg.get("improvedteq_vfls_aux_weight", 0.5)
-                    adv_aux = bce(g_logits, torch.full((bs,), 1.0, device=device))
+                    adv_aux = vfls_active.bce_generator_loss(
+                        d_fake_g,
+                        torch.full((bs,), 1.0, device=device),
+                        bce,
+                    )
                     g_loss = feat_loss + aux_w * adv_aux
                 else:
                     g_loss = feat_loss
@@ -956,10 +1024,17 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 if vfls_active is not None:
                     # Experimental combo: apply VFLS after DynGAN scaling
                     T, s_t = vfls_active.step(g_logits.detach())
-                    g_logits = vfls_active.scale(g_logits)
+                    g_loss = vfls_active.bce_generator_loss(
+                        g_logits,
+                        torch.full((bs,), 1.0, device=device),
+                        bce,
+                    )
+                else:
+                    g_loss = bce(
+                        g_logits,
+                        torch.full((bs,), 1.0, device=device),
+                    )
 
-                g_loss = bce(g_logits,
-                             torch.full((bs,), 1.0, device=device))
                 g_loss.backward()
                 opt_G.step()
 
@@ -986,10 +1061,11 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 if vfls_active is not None:
                     # VFLS-augmented model
                     T, s_t = vfls_active.step(d_fake_g.detach())
-                    logits_scaled = vfls_active.scale(d_fake_g)
-                    g_loss = bce(
-                        logits_scaled,
-                        torch.full((bs,), 1.0, device=device))
+                    g_loss = vfls_active.bce_generator_loss(
+                        d_fake_g,
+                        torch.full((bs,), 1.0, device=device),
+                        bce,
+                    )
                 else:
                     # Pure base model (DCGAN / SNGAN)
                     g_loss = bce(
@@ -1046,13 +1122,17 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
 
     # ---- Export real images for reference ----
     real_cache_dir = (
-        Path(cfg["data_root"]).resolve()
+        data_root
         / f"{dataset_name}_{image_size}px_real_cache"
     )
     export_real_images(ds, str(real_cache_dir), n=n_fid)
 
     # ---- Compute metrics ----
+    n_real = len([f for f in os.listdir(real_cache_dir) if f.endswith(".png")])
+    n_gen = len([f for f in os.listdir(fid_dir) if f.endswith(".png")])
     print(f"[metrics] Computing metrics for {model_name}/{dataset_name}...")
+    print(f"[metrics] real_dir={real_cache_dir} (png={n_real})")
+    print(f"[metrics] gen_dir={fid_dir} (png={n_gen})")
     metrics = compute_all_metrics(str(real_cache_dir), str(fid_dir))
     diversity = compute_diversity_l2(str(fid_dir))
 

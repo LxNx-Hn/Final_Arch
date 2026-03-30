@@ -154,6 +154,8 @@ VFLS 키 설명:
 - `vfls_tau`, `vfls_k`, `vfls_cooldown`: 분산 저하 감지/반응 조건
 - `vfls_scale_down_factor`, `vfls_scale_up_factor`: 스케일 조정 강도
 - `vfls_warmup_epochs`: warmup 모드에서 VFLS 활성화 지연 구간
+- 구현 신호: 로그-분산 기반 정규화 신호를 사용해 배치 이상치 민감도를 완화함
+- 구현 손실: 생성자 경로에서 로짓 스케일링과 기울기 크기 보정 항을 함께 사용함
 - `label_smoothing`: 메인 3-arm 비교에서는 비활성화하여 VFLS 효과를 분리함
 - `improvedteq`: Improved Techniques의 일부 핵심 설정(one-sided label smoothing + feature matching)을 사용함
 - `dyngan`: DynGAN의 동적 개입 아이디어를 반영한 proxy 구현으로, 원 논문의 클러스터링 파이프라인은 포함하지 않음
@@ -191,3 +193,19 @@ python scripts/aggregate_outputs.py \
 - Pillow
 - numpy
 - torch-fidelity
+
+---
+
+## 샘플 정리 명령
+
+실험 로그를 유지하고 FID 샘플(`fid_samples`)만 정리하려면 아래 명령을 사용합니다.
+
+```bash
+find /workspace/RUNPOD_SUITE -type d -name fid_samples -prune -exec rm -rf {} +
+```
+
+폴더는 유지하고 샘플 파일만 삭제하려면:
+
+```bash
+find /workspace/RUNPOD_SUITE -type f -path '*/fid_samples/*' -delete
+```
