@@ -18,7 +18,5 @@ RUNPOD_SUITE/outputs*/
 
 # Test Artifacts
 CODE/runs_test/
-*.pt
-*.zip
 *.log
 !docs/*.md

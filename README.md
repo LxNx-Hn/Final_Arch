@@ -1,124 +1,66 @@
-# GAN-VFLS Proof-of-Concept (PoC)
+# GAN-VFLS: Variance-Feedback Adaptive Logit Scaling
 
-MNIST 기반 최소 DCGAN 실험 코드입니다. 핵심 아이디어는 생성자 업데이트 경로에서만 판별자 로짓을 동적으로 스케일링하는 **VFLS(Variance-Feedback Logit Scaling)** 입니다.
-
----
-
-## 1. 환경 준비
-
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r CODE/requirements.txt
-```
+본 연구는 GAN(Generative Adversarial Networks)의 학습 안정성과 모드 붕괴(Mode Collapse) 문제를 해결하기 위해, 생성자 경로의 로짓 스케일을 동적으로 제어하는 **VFLS(Variance-Feedback Logit Scaling) V2** 기법을 제안합니다.
 
 ---
 
-## 2. 단일 학습 실행
+## 📁 프로젝트 구조 및 폴더별 역할
 
-```bash
-python CODE/gan_vfls.py --epochs 20 --seed 42
-```
-
-기본 출력 경로:
-
-- `CODE/runs_vfls/epoch_<N>.png`: 에폭별 샘플 그리드
-- `CODE/runs_vfls/fid_samples/`: FID 계산용 10,000장 PNG
-- `CODE/runs_vfls/training_log.json`: 스케일 계수/분산/손실 로그
-- `CODE/runs_vfls/checkpoint.pt`: 체크포인트
-
-비교용 베이스라인(스케일 제어 비활성):
-
-```bash
-python CODE/gan_vfls.py \
-  --epochs 20 \
-  --seed 42 \
-  --no_vfls \
-  --out_dir CODE/runs_baseline
-```
-
-Fashion-MNIST 실행:
-
-```bash
-python CODE/gan_vfls.py \
-  --epochs 20 \
-  --seed 42 \
-  --dataset fashion \
-  --out_dir CODE/runs_vfls_fashion
-```
+- **`CODE/`**: VFLS V2의 핵심 알고리즘을 담은 **PoC(Proof-of-Concept)** 실험 공간입니다.
+    - `gan_vfls.py`: VFLS V2 제어기가 내장된 단일 GAN 학습 메인 스크립트입니다.
+    - `run_experiments.py`: baseline, fixed, warmup의 3-arm 실험을 자동화하고 결과를 집계합니다.
+    - `eval_fid.py` / `plot_beta.py`: 실험 결과 시각화 및 FID 정량 지표 측정 도구입니다.
+- **`RUNPOD_SUITE/`**: 대규모 GPU 환경(RunPod)을 위한 **벤치마크 스위트**입니다.
+    - 다중 시드, 다중 데이터셋, 다양한 GAN 베이스라인(SNGAN, WGAN 등)과의 결합 비교를 수행합니다.
+- **`docs/`**: 기술 문서 및 학술 원고가 포함된 **지식 베이스**입니다.
+    - 수학적 증명, 파라미터 가이드, 발표용 축약본 등이 수록되어 있습니다.
+- **Root**: 프로젝트 전체 설정 파일(`.gitignore`, `requirements.txt`) 및 배포용 `zip` 파일을 포함합니다.
 
 ---
 
-## 3. FID 계산
+## 🛠️ [CODE/] 사용 가이드
 
+`CODE/` 폴더는 로컬 환경에서의 빠른 실험과 로직 검증을 위해 설계되었습니다.
+
+### 1. 단일 학습 (`gan_vfls.py`)
+가장 기본적인 학습 실행 방식입니다. V2 제어기의 모든 파라미터를 직접 조정할 수 있습니다.
 ```bash
-python CODE/eval_fid.py \
-  --gen_dir CODE/runs_vfls/fid_samples \
-  --limit 10000
+# MNIST에서 VFLS V2로 학습 세션 시작
+python CODE/gan_vfls.py --dataset mnist --epochs 20 --seed 42
+
+# Baseline(VFLS 비활성화)으로 학습
+python CODE/gan_vfls.py --dataset mnist --no_vfls --out_dir CODE/runs_baseline
 ```
 
-첫 실행 시 테스트 이미지 캐시를 자동 생성합니다.
+- **주요 V2 파라미터**:
+    - `--vfls_baseline_steps`: 훈련 초기 기준선 추출 스텝 수 (기본 50)
+    - `--vfls_tau`: 모드 붕괴 감지 임계값 (0.8 권장)
+    - `--vfls_emergency_ratio`: D loss 급락 시 비상 개입 비율 (0.3 권장)
 
----
-
-## 4. 보조 지표
-
+### 2. 3-Arm 실험 자동화 (`run_experiments.py`)
+baseline, fixed, warmup 세 가지 설정을 한 번에 실행하고 FID 비교표를 출력합니다.
 ```bash
-python CODE/metrics_simple.py --gen_dir CODE/runs_vfls/fid_samples
+python CODE/run_experiments.py --datasets mnist fashion --epochs 20 --seeds 42 123
 ```
 
-생성 샘플 간 평균 pairwise L2 다양성 값을 출력합니다.
-
----
-
-## 5. 학습 로그 시각화
-
+### 3. 결과 시각화 및 평가
+학습된 로그(`training_log.json`)를 통해 손실과 온도($T$)의 변화를 확인합니다.
 ```bash
-# 단일 실행
+# 학습 로그 시각화
 python CODE/plot_beta.py --log_path CODE/runs_vfls/training_log.json
 
-# 비교 실행
-python CODE/plot_beta.py \
-  --log_path CODE/runs_vfls/training_log.json \
-  --compare CODE/runs_baseline/training_log.json
+# 생성된 샘플의 FID 측정
+python CODE/eval_fid.py --gen_dir CODE/runs_vfls/fid_samples --dataset mnist
 ```
 
 ---
 
-## 6. 실험 스위트
-
-`CODE/run_experiments.py`를 통해 다중 시드/다중 데이터셋 실행 및 결과 집계를 자동화할 수 있습니다.
-
----
-
-## 7. 구현 핵심
-
-- **고정 기준선 (Fixed Baseline)**: 훈련 초기 `baseline_steps` (기본 50) 동안 분산을 수집하여 고정된 기준점($\bar{S}$)을 설정합니다. 이는 판별자의 서서히 진행되는 과확신을 정확히 감지하기 위함입니다.
-- **비대칭 감쇠 (Asymmetric Decay)**: 분산 신호가 확실히 안전 구역(`safe_zone`)에 진입했을 때만 $T$를 감소시킵니다. 불안정한 구간에서는 $T$를 유지하여 생성자를 보호합니다.
-- **비상 브레이크 (Emergency Brake)**: 판별자 손실(D loss)이 EMA 대비 급락할 경우, 즉시 $T$를 $T_{max}$로 상향하여 판별자의 독주를 차단합니다.
-- **구현 방식**: 판별자 출력은 sigmoid 이전의 raw logit이며, 생성자 업데이트 경로에서만 로직 스케일링($\ell/T$)과 기울기 보정 세기를 함께 조절합니다.
+## 🚀 RunPod 스마트 가이드
+대규모 벤치마크를 원하신다면 `RUNPOD_SUITE/README.md`를 참고하세요. SSH 연결, `tmux`를 이용한 무중단 학습, 결과물 벌크 압축 및 회수 방법이 상세히 설명되어 있습니다.
 
 ---
 
-## 8. 문서 안내
-
-- `docs/Final.md`: 제출용 원고
-- `docs/math_foundations.md`: 수학적 정리
-- `docs/explain.md`: 직관 중심 설명
-- `docs/간소화_발표용.md`: 발표용 축약본
-
----
-
-## 9. 샘플 정리 명령
-
-FID 샘플만 지우고 로그는 유지하려면 아래 명령을 사용합니다.
-
-```bash
-find CODE -type d -name fid_samples -prune -exec rm -rf {} +
-```
-
-RUNPOD_SUITE 실행 결과에서 샘플만 정리하려면:
-
-```bash
-find RUNPOD_SUITE -type d -name fid_samples -prune -exec rm -rf {} +
-```
+## 🛡️ 구현 핵심 (VFLS V2)
+- **고정 기준점**: 훈련 초기에 각 아키텍처/데이터셋별 고유한 분산 기준선을 산출합니다.
+- **비대칭 제어**: 안정 구간(Safe Zone)에서만 온도를 낮추어 학습 정밀도를 높입니다.
+- **비상 개입**: 판별자의 갑작스러운 독주가 감지되면 즉시 최대 온도로 상향하여 붕괴를 방어합니다.
