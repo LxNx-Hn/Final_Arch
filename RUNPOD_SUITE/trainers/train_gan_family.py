@@ -387,12 +387,22 @@ class VFLSController:
     """
     Variance-Feedback Logit Scaling (VFLS) controller.
 
-    Monitors S(t) = Var(D(G(z))), normalised by EMA to produce scale-
-    invariant collapse signal: S_norm(t) = S(t) / S̄(t).
+    Monitors S(t) = Var(D(G(z))) against a fixed baseline established during
+    initial calibration.  Three mechanisms maintain training stability:
 
-    - Scale-up: S_norm < τ for k consecutive steps AND cooldown elapsed
-                → T ← min(T × up_factor, T_max)
-    - Scale-down: otherwise → T ← max(T × down_factor, T_min)
+    1. Asymmetric decay:
+        Only decay T when s_norm is clearly in the safe zone (> 1.5*tau).
+        Prevents T from collapsing back to T_min after every scale-up event.
+
+    2. Absolute baseline anchor:
+        Collects initial `baseline_steps` of variance samples to establish a
+        fixed reference.  s_norm is computed against this anchor instead of a
+        self-referential EMA, enabling detection of slow discriminator drift.
+
+    3. Emergency brake (D loss monitoring):
+        Monitors D loss directly.  When D loss drops to < emergency_ratio of
+        its EMA (indicating sudden discriminator dominance), T is immediately
+        set to T_max.  Only applies to positive-valued losses (BCE-based).
     """
 
     def __init__(
@@ -401,6 +411,10 @@ class VFLSController:
         T_init=1.0, T_min=1.0, T_max=2.0,
         scale_down_factor=0.995, scale_up_factor=1.3,
         ema_decay=0.95,
+        baseline_steps=50,
+        safe_zone_threshold=1.2,
+        d_loss_ema_decay=0.95,
+        d_loss_emergency_ratio=0.3,
     ):
         self.tau = tau
         self.k = k
@@ -412,16 +426,61 @@ class VFLSController:
         self.scale_up_factor = scale_up_factor
         self.ema_decay = ema_decay
         self._low_count = 0
-        self._steps_since_scale_up = cooldown  # start ready
+        self._steps_since_scale_up = cooldown
+
+        # Absolute baseline
+        self._baseline_buffer = []
+        self._baseline_n = baseline_steps
+        self._s_baseline = None
         self._s_mean = None
 
-    def step(self, logits_fake):
+        # Asymmetric decay threshold
+        self._safe_zone = safe_zone_threshold
+
+        # Emergency brake
+        self._d_loss_ema = None
+        self._d_loss_ema_decay = d_loss_ema_decay
+        self._d_loss_emergency_ratio = d_loss_emergency_ratio
+        self._emergency_active = False
+
+    def step(self, logits_fake, d_loss=None):
         with torch.no_grad():
             s = float(logits_fake.var().item())
+
+        # --- Emergency Brake (highest priority, BCE-based only) ---
+        if d_loss is not None and d_loss > 0:
+            if self._d_loss_ema is None:
+                self._d_loss_ema = d_loss
+            self._d_loss_ema = (self._d_loss_ema_decay * self._d_loss_ema
+                               + (1 - self._d_loss_ema_decay) * d_loss)
+
+            if d_loss < self._d_loss_ema * self._d_loss_emergency_ratio:
+                self.T = self.T_max
+                self._emergency_active = True
+                self._low_count = 0
+                return self.T, s
+
+            if self._emergency_active and d_loss > self._d_loss_ema * 0.6:
+                self._emergency_active = False
+
+        if self._emergency_active:
+            return self.T, s
+
+        # --- Absolute baseline collection ---
+        if self._s_baseline is None:
+            self._baseline_buffer.append(s)
+            if len(self._baseline_buffer) >= self._baseline_n:
+                self._s_baseline = float(np.mean(self._baseline_buffer))
+                self._s_baseline = max(self._s_baseline, 1e-6)
+            return self.T, s  # no T changes during baseline collection
+
+        # Smooth current signal
         if self._s_mean is None:
-            self._s_mean = s if s > 0 else 1.0
+            self._s_mean = s
         self._s_mean = self.ema_decay * self._s_mean + (1.0 - self.ema_decay) * s
-        s_norm = s / (self._s_mean + 1e-8)
+
+        # Compare against FIXED baseline (not self-referential)
+        s_norm = self._s_mean / (self._s_baseline + 1e-8)
 
         if s_norm < self.tau:
             self._low_count += 1
@@ -433,7 +492,10 @@ class VFLSController:
             self._low_count = 0
             self._steps_since_scale_up = 0
         else:
-            self.T = max(self.T * self.scale_down_factor, self.T_min)
+            # Asymmetric decay: only when clearly healthy
+            if s_norm > self._safe_zone:
+                self.T = max(self.T * self.scale_down_factor, self.T_min)
+            # else: hold T (no decay in uncertain zone)
             self._steps_since_scale_up += 1
 
         return self.T, s
@@ -828,6 +890,9 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
             T_max=vfls_params["T_max"],
             scale_down_factor=vfls_params["scale_down_factor"],
             scale_up_factor=vfls_params["scale_up_factor"],
+            baseline_steps=cfg.get("vfls_baseline_steps", 50),
+            safe_zone_threshold=cfg.get("vfls_safe_zone", 1.2),
+            d_loss_emergency_ratio=cfg.get("vfls_emergency_ratio", 0.3),
         )
 
     if base_model == "dyngan":
@@ -898,7 +963,7 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 fake = G(z)
                 d_fake_g = D(fake)
                 if vfls_active is not None:
-                    T, s_t = vfls_active.step(d_fake_g.detach())
+                    T, s_t = vfls_active.step(d_fake_g.detach(), d_loss=float(d_loss.item()))
                     g_loss = -(vfls_active.scale(d_fake_g)).mean()
                 else:
                     g_loss = -d_fake_g.mean()
@@ -929,7 +994,7 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                     fake + sigma * torch.randn_like(fake), -1, 1)
                 d_fake_g = D(noise_fake_g)
                 if vfls_active is not None:
-                    T, s_t = vfls_active.step(d_fake_g.detach())
+                    T, s_t = vfls_active.step(d_fake_g.detach(), d_loss=float(d_loss.item()))
                     g_logits = vfls_active.scale(d_fake_g)
                 else:
                     g_logits = d_fake_g
@@ -964,7 +1029,7 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 if vfls_active is not None:
                     # Experimental combo: feature matching + VFLS-scaled BCE auxiliary term
                     d_fake_g = D(fake)
-                    T, s_t = vfls_active.step(d_fake_g.detach())
+                    T, s_t = vfls_active.step(d_fake_g.detach(), d_loss=float(d_loss.item()))
                     g_logits = vfls_active.scale(d_fake_g)
                     aux_w = cfg.get("improvedteq_vfls_aux_weight", 0.5)
                     adv_aux = bce(g_logits, torch.full((bs,), 1.0, device=device))
@@ -999,7 +1064,7 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
 
                 if vfls_active is not None:
                     # Experimental combo: apply VFLS after DynGAN scaling
-                    T, s_t = vfls_active.step(g_logits.detach())
+                    T, s_t = vfls_active.step(g_logits.detach(), d_loss=float(d_loss.item()))
                     g_logits = vfls_active.scale(g_logits)
 
                 g_loss = bce(g_logits,
@@ -1029,7 +1094,7 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
 
                 if vfls_active is not None:
                     # VFLS-augmented model
-                    T, s_t = vfls_active.step(d_fake_g.detach())
+                    T, s_t = vfls_active.step(d_fake_g.detach(), d_loss=float(d_loss.item()))
                     logits_scaled = vfls_active.scale(d_fake_g)
                     g_loss = bce(
                         logits_scaled,

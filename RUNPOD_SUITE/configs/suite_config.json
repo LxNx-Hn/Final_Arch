@@ -51,6 +51,9 @@
   "vfls_scale_down_factor": 0.995,
   "vfls_scale_up_factor": 1.3,
   "vfls_warmup_epochs": 5,
+  "vfls_baseline_steps": 50,
+  "vfls_safe_zone": 1.2,
+  "vfls_emergency_ratio": 0.3,
   "fid_n_samples": 10000,
   "artifact_policy": {
     "single_image": true,

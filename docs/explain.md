@@ -70,22 +70,26 @@ $$
 S_t = \log\left(1 + \mathrm{Var}(\ell_{\text{fake},t})\right)
 $$
 
-2. EMA 기준값:
+2. 고정 기준선 (훈련 초기 $N_b$ step의 평균):
 $$
-\bar S_t = \gamma \bar S_{t-1} + (1-\gamma)S_t
+\bar S = \frac{1}{N_b}\sum_{i=1}^{N_b} S_i
 $$
 
-3. 정규화 신호:
+3. 정규화 신호 (EMA 평활 후 고정 기준 대비):
 $$
-S_{\text{norm},t} = \mathrm{clip}\left(\frac{S_t}{\bar S_t + \epsilon}, 0, s_{\max}\right)
+S_{\text{norm},t} = \frac{\hat S_t}{\bar S + \epsilon}
 $$
 
 4. 제어 규칙:
-- $S_{\text{norm},t}<\tau$가 $k$회 연속이면 스케일 증폭
-- 그 외에는 스케일 감소
-- 연속 증폭을 막기 위해 cooldown 사용
+   - $S_{\text{norm},t}<\tau$가 $k$회 연속이면 스케일 증폭
+   - $S_{\text{norm},t} > \tau_{\text{safe}}$ (안전 영역)일 때만 스케일 감소 (비대칭 감쇠)
+   - 연속 증폭을 막기 위해 cooldown 사용
 
-이 구조는 "현재 분산이 최근 평균 대비 얼마나 낮아졌는가"에 반응한다.
+5. 비상 브레이크:
+   - D loss가 EMA의 $\lambda_e$배 이하로 급락하면 즉시 $c_t = c_{\max}$
+   - 이는 분산 신호로 감지하기 어려운 급격한 붕괴에 대응
+
+이 구조는 "초기 기준 대비 현재 분산이 얼마나 낮아졌는가"에 반응하며, 느린 판별자 강화(slow drift)를 감지할 수 있다.
 
 ---
 
@@ -94,7 +98,7 @@ $$
 - 단일 PoC 코드: `CODE/gan_vfls.py`
 - 패밀리 벤치마크 코드: `RUNPOD_SUITE/trainers/train_gan_family.py`
 
-RUNPOD 스위트 설정 키는 `vfls_tau`, `vfls_k`, `vfls_cooldown`, `vfls_scale_down_factor`, `vfls_scale_up_factor`, `vfls_warmup_epochs`를 사용한다.
+RUNPOD 스위트 설정 키는 `vfls_tau`, `vfls_k`, `vfls_cooldown`, `vfls_scale_down_factor`, `vfls_scale_up_factor`, `vfls_warmup_epochs`, `vfls_baseline_steps`, `vfls_safe_zone`, `vfls_emergency_ratio`를 사용한다.
 
 ---
 
@@ -111,5 +115,5 @@ RUNPOD 스위트 설정 키는 `vfls_tau`, `vfls_k`, `vfls_cooldown`, `vfls_scal
 ## 7. 기억하면 좋은 포인트
 
 1. VFLS는 새 아키텍처가 아니라 학습 경로 제어 기법이다.
-2. 제어 신호는 로짓 분산과 그 EMA다.
+2. 제어 신호는 로짓 분산(고정 기준 대비)과 D loss 급락 감지다.
 3. 목표는 생성자 업데이트 신호의 안정화와 붕괴 징후 대응이다.

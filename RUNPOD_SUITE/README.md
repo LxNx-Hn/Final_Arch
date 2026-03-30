@@ -142,6 +142,10 @@ outputs/
   "vfls_scale_up_factor": 1.3,
   "vfls_warmup_epochs": 5,
 
+  "vfls_baseline_steps": 50,
+  "vfls_safe_zone": 1.2,
+  "vfls_emergency_ratio": 0.3,
+
   "diffusion_noise_start": 0.2,
   "diffusion_noise_end": 0.0,
 
@@ -154,6 +158,9 @@ VFLS 키 설명:
 - `vfls_tau`, `vfls_k`, `vfls_cooldown`: 분산 저하 감지/반응 조건
 - `vfls_scale_down_factor`, `vfls_scale_up_factor`: 스케일 조정 강도
 - `vfls_warmup_epochs`: warmup 모드에서 VFLS 활성화 지연 구간
+- `vfls_baseline_steps`: 초기 분산 기준선 수집 step 수
+- `vfls_safe_zone`: T decay 허용 s_norm 임계값 (비대칭 감쇠)
+- `vfls_emergency_ratio`: D loss 급락 비상 브레이크 비율
 - 구현 신호: 로그-분산 기반 정규화 신호를 사용해 배치 이상치 민감도를 완화함
 - 구현 손실: 생성자 경로에서 로짓 스케일링과 기울기 크기 보정 항을 함께 사용함
 - `label_smoothing`: 메인 3-arm 비교에서는 비활성화하여 VFLS 효과를 분리함
