@@ -115,27 +115,23 @@ class Discriminator(nn.Module):
 
 class VFLSController:
     """
-    Adaptive Temperature Scaling (VFLS) controller.
+    Adaptive Temperature Scaling (VFLS) V2 controller.
 
-    Monitors S(t) = Var(D(G(z))), normalised by its exponential moving average
-    S̄(t) to produce a scale-invariant collapse signal:
+    Monitors S(t) = Var(D(G(z))) against a fixed baseline established during
+    initial calibration. Three mechanisms maintain training stability:
 
-        S_norm(t) = S(t) / S̄(t)
+    1. Asymmetric decay:
+        Only decay T when s_norm is clearly in the safe zone (> safe_zone).
+        Prevents T from collapsing back to T_min after every scale-up event.
 
-    This makes τ architecture- and dataset-agnostic: τ = 0.8 means
-    "current variance dropped to 80 % of its recent average", regardless
-    of the absolute variance scale.
+    2. Absolute baseline anchor:
+        Collects initial `baseline_steps` of variance samples to establish a
+        fixed reference. s_norm is computed against this anchor instead of a
+        self-referential EMA, enabling detection of slow discriminator drift.
 
-    Rules
-    -----
-    - Reheat : S_norm(t) < τ  for k consecutive steps
-               AND cooldown steps have elapsed since last reheat
-               → T ← min(T × r_heat, T_max)
-    - Anneal : otherwise
-               → T ← max(T × r_cool, T_min)
-
-    Temperature is applied only to the generator loss:
-        loss_G = BCE(D(G(z)) / T, real_label)
+    3. Emergency brake (D loss monitoring):
+        Monitors D loss directly. When D loss drops to < emergency_ratio of
+        its EMA, T is immediately set to T_max.
     """
 
     def __init__(
@@ -146,9 +142,13 @@ class VFLSController:
         T_init: float = 1.0,
         T_min: float = 1.0,
         T_max: float = 2.0,
-        anneal_factor: float = 0.995,
-        reheat_factor: float = 1.3,
+        scale_down_factor: float = 0.995,
+        scale_up_factor: float = 1.3,
         ema_decay: float = 0.95,
+        baseline_steps: int = 50,
+        safe_zone_threshold: float = 1.2,
+        d_loss_ema_decay: float = 0.95,
+        d_loss_emergency_ratio: float = 0.3,
     ):
         self.tau = tau
         self.k = k
@@ -156,17 +156,31 @@ class VFLSController:
         self.T = T_init
         self.T_min = T_min
         self.T_max = T_max
-        self.anneal_factor = anneal_factor
-        self.reheat_factor = reheat_factor
+        self.scale_down_factor = scale_down_factor
+        self.scale_up_factor = scale_up_factor
         self.ema_decay = ema_decay
 
         self._low_count = 0
-        self._steps_since_reheat = cooldown  # start ready to reheat
-        self._s_mean = None                  # exponential moving average of S(t)
+        self._steps_since_scale_up = cooldown
+        
+        # Absolute baseline
+        self._baseline_buffer = []
+        self._baseline_n = baseline_steps
+        self._s_baseline = None
+        self._s_mean = None
 
-    def step(self, logits_fake: torch.Tensor) -> tuple:
+        # Asymmetric decay threshold
+        self._safe_zone = safe_zone_threshold
+
+        # Emergency brake
+        self._d_loss_ema = None
+        self._d_loss_ema_decay = d_loss_ema_decay
+        self._d_loss_emergency_ratio = d_loss_emergency_ratio
+        self._emergency_active = False
+
+    def step(self, logits_fake: torch.Tensor, d_loss: float = None) -> tuple:
         """
-        Update temperature based on current fake logits variance.
+        Update temperature based on current fake logits variance and D loss.
 
         Returns
         -------
@@ -176,36 +190,61 @@ class VFLSController:
         with torch.no_grad():
             s = float(logits_fake.var().item())
 
-        # Initialise EMA on first call; warm-start avoids a false reheat.
-        if self._s_mean is None:
-            self._s_mean = s if s > 0 else 1.0
+        # --- Emergency Brake (D loss monitoring) ---
+        if d_loss is not None and d_loss > 0:
+            if self._d_loss_ema is None:
+                self._d_loss_ema = d_loss
+            self._d_loss_ema = (self._d_loss_ema_decay * self._d_loss_ema 
+                               + (1 - self._d_loss_ema_decay) * d_loss)
 
-        # Update EMA
+            if d_loss < self._d_loss_ema * self._d_loss_emergency_ratio:
+                self.T = self.T_max
+                self._emergency_active = True
+                self._low_count = 0
+                return self.T, s
+
+            if self._emergency_active and d_loss > self._d_loss_ema * 0.6:
+                self._emergency_active = False
+
+        if self._emergency_active:
+            return self.T, s
+
+        # --- Absolute baseline collection ---
+        if self._s_baseline is None:
+            self._baseline_buffer.append(s)
+            if len(self._baseline_buffer) >= self._baseline_n:
+                self._s_baseline = float(np.mean(self._baseline_buffer))
+                self._s_baseline = max(self._s_baseline, 1e-6)
+            return self.T, s
+
+        # Smooth current signal
+        if self._s_mean is None:
+            self._s_mean = s
         self._s_mean = self.ema_decay * self._s_mean + (1.0 - self.ema_decay) * s
 
-        # Normalised variance: current relative to recent average
-        s_norm = s / (self._s_mean + 1e-8)
+        # Compare against FIXED baseline
+        s_norm = self._s_mean / (self._s_baseline + 1e-8)
 
         if s_norm < self.tau:
             self._low_count += 1
         else:
             self._low_count = 0
 
-        if (self._low_count >= self.k
-                and self._steps_since_reheat >= self.cooldown):
-            # Reheat
-            self.T = min(self.T * self.reheat_factor, self.T_max)
+        if (self._low_count >= self.k 
+                and self._steps_since_scale_up >= self.cooldown):
+            self.T = min(self.T * self.scale_up_factor, self.T_max)
             self._low_count = 0
-            self._steps_since_reheat = 0
+            self._steps_since_scale_up = 0
         else:
-            # Anneal
-            self.T = max(self.T * self.anneal_factor, self.T_min)
-            self._steps_since_reheat += 1
+            # Asymmetric decay: only when clearly healthy
+            if s_norm > self._safe_zone:
+                self.T = max(self.T * self.scale_down_factor, self.T_min)
+            self._steps_since_scale_up += 1
 
         return self.T, s
 
     def scale(self, logits: torch.Tensor) -> torch.Tensor:
-        """Divide logits by current temperature (β-style scaling)."""
+        """Divide logits by current temperature."""
         return logits / self.T
 
 
@@ -289,13 +328,16 @@ def train(args):
 
     vfls = (None if args.no_vfls
            else VFLSController(
-               tau=args.vfls_tau,
-               k=args.vfls_k,
-               cooldown=args.vfls_cooldown,
-               T_min=args.vfls_t_min,
-               anneal_factor=args.vfls_anneal_factor,
-               reheat_factor=args.vfls_reheat_factor,
-           ))
+                tau=args.vfls_tau,
+                k=args.vfls_k,
+                cooldown=args.vfls_cooldown,
+                T_min=args.vfls_t_min,
+                scale_down_factor=args.vfls_scale_down_factor,
+                scale_up_factor=args.vfls_scale_up_factor,
+                baseline_steps=args.vfls_baseline_steps,
+                safe_zone_threshold=args.vfls_safe_zone,
+                d_loss_emergency_ratio=args.vfls_emergency_ratio,
+            ))
 
     fixed_z = torch.randn(64, args.nz, 1, 1, device=device)
 
@@ -345,7 +387,7 @@ def train(args):
             # VFLS: update temperature from logits, scale for generator loss.
             # step() returns (T, s_t) — no separate variance computation needed.
             if vfls_active is not None:
-                T, s_t = vfls_active.step(logits_fake_G.detach())
+                T, s_t = vfls_active.step(logits_fake_G.detach(), d_loss=loss_D.item())
                 logits_scaled = vfls_active.scale(logits_fake_G)
             else:
                 T = 1.0
@@ -368,7 +410,10 @@ def train(args):
             })
 
             if step % 200 == 0:
-                s_mean_str = (f"  S̄={vfls_active._s_mean:.4f}" if vfls_active else "")
+                if vfls_active and vfls_active._s_mean is not None:
+                    s_mean_str = f"  S̄={vfls_active._s_mean:.4f}"
+                else:
+                    s_mean_str = ""
                 print(
                     f"  Epoch [{epoch}/{args.epochs}]  Step [{step}/{len(loader)}]"
                     f"  D={loss_D.item():.4f}  G={loss_G.item():.4f}"
@@ -438,12 +483,18 @@ def parse_args():
                    help="Consecutive low-variance steps before reheat")
     p.add_argument("--vfls_cooldown",     type=int,   default=20,
                    help="Minimum steps between reheating events")
-    p.add_argument("--vfls_reheat_factor", type=float, default=1.3,
-                   help="Reheat multiplier (T ← T × reheat_factor)")
+    p.add_argument("--vfls_scale_up_factor", type=float, default=1.3,
+                   help="Reheat multiplier (T ← T × scale_up_factor)")
     p.add_argument("--vfls_t_min", type=float, default=1.0,
                    help="Minimum VFLS temperature")
-    p.add_argument("--vfls_anneal_factor", type=float, default=0.995,
+    p.add_argument("--vfls_scale_down_factor", type=float, default=0.995,
                    help="Cooling factor per step")
+    p.add_argument("--vfls_baseline_steps", type=int, default=50,
+                   help="Steps to collect initial variance baseline")
+    p.add_argument("--vfls_safe_zone", type=float, default=1.2,
+                   help="S_norm threshold above which T can decay")
+    p.add_argument("--vfls_emergency_ratio", type=float, default=0.3,
+                   help="D loss drop ratio to trigger emergency T_max")
     return p.parse_args()
 
 

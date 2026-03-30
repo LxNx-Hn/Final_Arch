@@ -1,15 +1,48 @@
 # RUNPOD_SUITE (GAN-VFLS Benchmark)
 
-RunPod GPU 환경에서 GAN 계열 모델을 일괄 학습/평가하는 벤치마크 스위트입니다.  
-선행 연구 기반 baseline(DCGAN, SNGAN, WGAN-GP, Diffusion-GAN 계열, ImprovedTeq 계열, DynGAN 계열)을 동일 조건에서 평가하고, VFLS 호환 4개 베이스(DCGAN, SNGAN, WGAN-GP, Diffusion-GAN)에 VFLS를 추가 적용해 비교합니다.
-
-주의: `diffusion_gan`, `dyngan`, `improvedteq`는 원 논문의 모든 구성요소를 재현한 full implementation이 아니라, 핵심 안정화 아이디어를 반영한 경량 비교 구현입니다.
-
-참고: 본 스위트는 VFLS 명명(`vfls_*`, `*_fixed`, `*_warmup`)을 기준으로 사용합니다.
+본 저장소는 RunPod GPU 환경에서 GAN 계열 모델의 안정성을 평가하기 위한 **VFLS(Variance-Feedback Logit Scaling)** 벤치마크 스위트입니다. 
 
 ---
 
-## 포함 모델 조합
+## 🚀 RunPod 빠른 시작 가이드 (Deployment Guide)
+
+### 1단계: 인스턴스 생성
+1.  **GPU Select:** RTX 3090 또는 A6000 이상 추천 (VRAM 24GB 이상 권장).
+2.  **Template:** `PyTorch` 공식 템플릿 선택.
+3.  **Disk:** `Container Disk` 10GB, `Volume Disk` 40GB 이상 설정.
+
+### 2단계: 코드 및 데이터 업로드 (로컬 -> RunPod)
+로컬 터미널에서 아래 명령어로 프로젝트를 업로드합니다.
+```bash
+# 압축 파일 전송 예시
+scp -P <PORT> RUNPOD_SUITE.zip root@<IP_ADDRESS>:/workspace/
+# 또는 rsync 추천
+rsync -avz -e 'ssh -p <PORT>' ./RUNPOD_SUITE root@<IP_ADDRESS>:/workspace/
+```
+
+### 3단계: 환경 설정
+RunPod 터미널(Jupyter Lab 또는 SSH) 접속 후:
+```bash
+cd /workspace/RUNPOD_SUITE
+pip install -r requirements.txt
+```
+
+### 4단계: 백그라운드 실행 (SSH 연결이 끊겨도 유지)
+GAN 학습은 시간이 오래 걸리므로 반드시 `tmux`를 사용하세요.
+```bash
+# 새 세션 만들기
+tmux new -s gan_train
+
+# 학습 실행 (예: 코어 실험)
+python scripts/run_suite.py --config configs/suite_config_priority.json
+
+# 세션 나오기 (학습은 계속됨): Ctrl + B 누른 후 D
+# 다시 세션 들어가기: tmux attach -t gan_train
+```
+
+---
+
+## 🛠️ 포함 모델 및 설정
 
 | 베이스 모델 | 모드 조합 예시 | 설명 |
 |------|------|------|
@@ -182,17 +215,21 @@ python trainers/train_gan_family.py \
 
 ---
 
-## 결과 재집계
+## 📊 결과 회수 및 관리
 
+### 결과물 압축 (RunPod에서)
 ```bash
-python scripts/aggregate_outputs.py \
-  --config configs/suite_config_budget20.json \
-  --manifest outputs_budget20/manifest.json
+zip -r outputs.zip /workspace/RUNPOD_SUITE/outputs
+```
+
+### 로컬로 다운로드 (로컬 터미널에서)
+```bash
+scp -P <PORT> root@<IP_ADDRESS>:/workspace/outputs.zip ./
 ```
 
 ---
 
-## 의존성
+## 🧹 데이터셋 준비 주의사항
 
 - Python 3.8+
 - PyTorch

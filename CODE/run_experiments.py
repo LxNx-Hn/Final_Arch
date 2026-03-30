@@ -20,8 +20,10 @@ RESULTS_DIR = SCRIPT_DIR / "results"
 
 
 def run_training(*, epochs, dataset, seed, no_vfls, out_dir,
-                 vfls_tau=0.8, vfls_k=5,
-                 vfls_t_min=1.0, vfls_anneal_factor=0.995,
+                 vfls_tau=0.8, vfls_k=5, vfls_cooldown=20,
+                 vfls_scale_up_factor=1.3, vfls_scale_down_factor=0.995,
+                 vfls_t_min=1.0, vfls_baseline_steps=50,
+                 vfls_safe_zone=1.2, vfls_emergency_ratio=0.3,
                  vfls_warmup_epochs=0):
     """Run a single training experiment via subprocess."""
     cmd = [
@@ -32,8 +34,13 @@ def run_training(*, epochs, dataset, seed, no_vfls, out_dir,
         "--out_dir", str(out_dir),
         "--vfls_tau", str(vfls_tau),
         "--vfls_k", str(vfls_k),
+        "--vfls_cooldown", str(vfls_cooldown),
+        "--vfls_scale_up_factor", str(vfls_scale_up_factor),
+        "--vfls_scale_down_factor", str(vfls_scale_down_factor),
         "--vfls_t_min", str(vfls_t_min),
-        "--vfls_anneal_factor", str(vfls_anneal_factor),
+        "--vfls_baseline_steps", str(vfls_baseline_steps),
+        "--vfls_safe_zone", str(vfls_safe_zone),
+        "--vfls_emergency_ratio", str(vfls_emergency_ratio),
         "--vfls_warmup_epochs", str(vfls_warmup_epochs),
     ]
     if no_vfls:
@@ -185,8 +192,13 @@ def main():
             "no_vfls": False,
             "vfls_tau": 0.8,
             "vfls_k": 5,
+            "vfls_cooldown": 20,
+            "vfls_scale_up_factor": 1.3,
+            "vfls_scale_down_factor": 0.995,
             "vfls_t_min": 1.0,
-            "vfls_anneal_factor": 0.995,
+            "vfls_baseline_steps": 50,
+            "vfls_safe_zone": 1.2,
+            "vfls_emergency_ratio": 0.3,
             "vfls_warmup_epochs": 0,
         },
         {
@@ -194,8 +206,13 @@ def main():
             "no_vfls": False,
             "vfls_tau": 0.8,
             "vfls_k": 5,
+            "vfls_cooldown": 20,
+            "vfls_scale_up_factor": 1.3,
+            "vfls_scale_down_factor": 0.995,
             "vfls_t_min": 1.0,
-            "vfls_anneal_factor": 0.995,
+            "vfls_baseline_steps": 50,
+            "vfls_safe_zone": 1.2,
+            "vfls_emergency_ratio": 0.3,
             "vfls_warmup_epochs": args.warmup_epochs,
         },
     ]
@@ -211,24 +228,32 @@ def main():
                     seed=seed,
                     no_vfls=v["no_vfls"],
                     out_dir=str(out_dir),
-                    vfls_tau=v["vfls_tau"] if v["vfls_tau"] is not None else 0.8,
-                    vfls_k=v["vfls_k"] if v["vfls_k"] is not None else 5,
-                    vfls_t_min=(v["vfls_t_min"]
-                               if v["vfls_t_min"] is not None else 1.0),
-                    vfls_anneal_factor=(v["vfls_anneal_factor"]
-                                       if v["vfls_anneal_factor"] is not None else 0.995),
-                    vfls_warmup_epochs=v["vfls_warmup_epochs"],
+                    vfls_tau=v.get("vfls_tau", 0.8),
+                    vfls_k=v.get("vfls_k", 5),
+                    vfls_cooldown=v.get("vfls_cooldown", 20),
+                    vfls_scale_up_factor=v.get("vfls_scale_up_factor", 1.3),
+                    vfls_scale_down_factor=v.get("vfls_scale_down_factor", 0.995),
+                    vfls_t_min=v.get("vfls_t_min", 1.0),
+                    vfls_baseline_steps=v.get("vfls_baseline_steps", 50),
+                    vfls_safe_zone=v.get("vfls_safe_zone", 1.2),
+                    vfls_emergency_ratio=v.get("vfls_emergency_ratio", 0.3),
+                    vfls_warmup_epochs=v.get("vfls_warmup_epochs", 0),
                 )
                 experiments.append({
                     "mode": v["name"],
                     "dataset": dataset,
                     "seed": seed,
                     "out_dir": str(out_dir),
-                    "vfls_tau": v["vfls_tau"],
-                    "vfls_k": v["vfls_k"],
-                    "vfls_t_min": v["vfls_t_min"],
-                    "vfls_anneal_factor": v["vfls_anneal_factor"],
-                    "vfls_warmup_epochs": v["vfls_warmup_epochs"],
+                    "vfls_tau": v.get("vfls_tau"),
+                    "vfls_k": v.get("vfls_k"),
+                    "vfls_cooldown": v.get("vfls_cooldown"),
+                    "vfls_scale_up_factor": v.get("vfls_scale_up_factor"),
+                    "vfls_scale_down_factor": v.get("vfls_scale_down_factor"),
+                    "vfls_t_min": v.get("vfls_t_min"),
+                    "vfls_baseline_steps": v.get("vfls_baseline_steps"),
+                    "vfls_safe_zone": v.get("vfls_safe_zone"),
+                    "vfls_emergency_ratio": v.get("vfls_emergency_ratio"),
+                    "vfls_warmup_epochs": v.get("vfls_warmup_epochs"),
                 })
 
     # Save manifest

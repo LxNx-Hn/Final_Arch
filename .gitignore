@@ -3,3 +3,22 @@ CODE/.venv/
 __pycache__/
 *.py[cod]
 .DS_Store
+
+# Data and Artifacts
+data/
+CODE/data/
+RUNPOD_SUITE/data/
+
+# Training Outputs
+CODE/runs_*/
+CODE/results/
+RUNPOD_SUITE/outputs*/
+**/fid_samples/
+**/runs/
+
+# Test Artifacts
+CODE/runs_test/
+*.pt
+*.zip
+*.log
+!docs/*.md
