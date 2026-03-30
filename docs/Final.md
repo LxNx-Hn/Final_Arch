@@ -8,7 +8,7 @@ date: 2026-03-30
 
 ---
 
-본 연구는 생성적 적대 신경망(Generative Adversarial Networks, GAN)의 학습 불안정 문제, 특히 판별자(Discriminator) 출력 포화에 따른 생성자(Generator) 학습 신호 약화와 모드 붕괴(Mode Collapse)를 완화하기 위한 **분산 피드백 기반 적응형 로짓 스케일링(Variance-Feedback Adaptive Logit Scaling, VFLS)** 기법을 제안한다. 제안 방법은 새로운 아키텍처를 추가하지 않고, 기존 GAN(DCGAN, SNGAN, WGAN 계열)에 플러그인 형태로 결합된다.
+본 연구는 생성적 적대 신경망(Generative Adversarial Networks, GAN)의 학습 불안정 문제, 특히 판별자(Discriminator) 출력 포화에 따른 생성자(Generator) 학습 신호 약화와 모드 붕괴(Mode Collapse)를 완화하기 위한 **분산 피드백 기반 적응형 로짓 스케일링(Variance-Feedback Adaptive Logit Scaling, VFLS)** 기법을 제안한다. 제안 방법은 새로운 아키텍처를 추가하지 않고, 기존 GAN의 BCE 기반 계열(DCGAN, SNGAN 등)에 플러그인 형태로 결합된다.
 
 VFLS의 핵심은 생성자 업데이트 시 판별자 로짓 $\ell=D(G(z))$를 $\ell/T$로 스케일링하고, 가짜 샘플 로짓 분산의 지수이동평균(EMA)을 이용해 스케일 계수 $T$를 동적으로 조절하는 폐루프 피드백 제어이다. 이때 $T>1$은 과도한 로짓 포화를 완화해 유효 기울기를 복원하는 방향으로 작동한다. 본 원고의 이론적 정당화는 로짓 스케일링의 미분 특성과 실험적 관찰에 기반한다.
 
@@ -64,7 +64,7 @@ $$\mathcal{L}_{G,T}(\ell) = -\log\sigma\left(\frac{\ell}{T}\right)$$
 
 여기서 $T$는 로짓 스케일 제어 계수이며, 구현에서는 판별자 업데이트에는 적용하지 않고 생성자 업데이트에만 적용한다. 위 식은 BCE 기반 계열(DCGAN, SNGAN, Diffusion-GAN)에 대한 직접 유도식이다.
 
-WGAN-GP 계열은 생성자 손실이 $-\mathbb{E}[D(G(z))]$ 형태이므로, 본 연구의 실험에서는 동일한 제어 원칙(생성자 경로 출력만 스케일링)을 유지한 확장형으로 적용한다.
+WGAN-GP 계열은 생성자 손실이 $-\mathbb{E}[D(G(z))]$ 형태이므로 BCE 기반 유도식과 직접적으로 동일한 정당화를 공유하지 않는다. 따라서 본 논문의 이론 정당화와 메인 결론 범위에서는 제외하며, 해당 계열 적용 결과는 참고용 탐색 실험(부록)으로만 보고한다.
 
 ### 3.2. 미분 기반 정당화: 로짓 스케일링과 기울기 거동
 
@@ -115,7 +115,7 @@ VFLS는 제어형 기법으로서 하이퍼파라미터를 사용한다. 본 실
 ### 4.1. 실험 설계
 실험 설계는 "선행 기법을 baseline으로 두고 VFLS를 추가 적용해 비교"하는 원칙으로 구성했다. 메인 기여 검증은 VFLS 호환 backbone 4종에서 baseline/fixed/warmup의 3-arm으로 수행하였다. 비교의 공정성을 위해 데이터셋, 시드, 학습 예산을 동일하게 고정하였다.
 
-Improved Techniques (Salimans et al., 2016)와 DynGAN (Luo & Yang, 2024)은 목적함수와 안정화 메커니즘이 상이하므로, VFLS 결합군과 분리된 참고 baseline으로 제시하였다. 본 구현에서 Improved Techniques baseline은 one-sided label smoothing(0.9/0.0)과 feature matching의 핵심 조합을 반영한 경량 설정이며, DynGAN baseline은 동적 개입 아이디어를 반영한 proxy 구현이다. 따라서 본문 메인 표의 핵심 비교는 VFLS 3-arm 결과에 한정하고, 추가 결합 실험은 부록에서 다룬다.
+Improved Techniques (Salimans et al., 2016)와 DynGAN (Luo & Yang, 2024)은 목적함수와 안정화 메커니즘이 상이하므로, VFLS 결합군과 분리된 참고 baseline으로 제시하였다. 본 구현에서 Improved Techniques baseline은 one-sided label smoothing(0.9/0.0)과 feature matching의 핵심 조합을 반영한 경량 설정이다. DynGAN 관련 구현은 원논문 전체 파이프라인 재현이 아닌 proxy 구현이므로 본문의 정량 우열 비교 및 핵심 주장 근거에 포함하지 않는다. DynGAN 관련 수치와 결합 실험은 참고용 부록 결과로만 다룬다.
 
 모든 비교 실험은 데이터셋, 시드, 학습 예산을 고정한 상태에서 수행한다. 메인 3-arm 비교에서는 VFLS 효과 분리를 위해 hard label(1.0/0.0)을 사용하고, label smoothing 결합 분석은 별도 ablation으로 분리한다.
 
@@ -151,7 +151,8 @@ SNGAN 기반 추가 실험(CIFAR-10 포함)에서 VFLS 결합 시 개선 경향�
 - 시드별 결과와 $\text{mean} \pm \text{std}$ 동시 보고
 - CIFAR-10 구간의 고분산 원인 분석(학습 예산, 초기화, 평가 노이즈 분리)
 - SNGAN 결합 실험의 정량 표와 유의성 검정 추가
-- WGAN-GP 계열 결과는 BCE 기반 이론 유도식과 분리해 별도 해석
+- DynGAN proxy 결과는 공정성 시비를 피하기 위해 본문 핵심 주장 근거에서 제외하고 참고용으로만 보고
+- WGAN-GP 계열은 별도 정당화가 확보되기 전까지 본문 핵심 결론 범위에서 제외하고 부록 참고 결과로만 제시
 
 ---
 
@@ -159,7 +160,7 @@ SNGAN 기반 추가 실험(CIFAR-10 포함)에서 VFLS 결합 시 개선 경향�
 
 본 논문은 GAN 학습 불안정을 완화하기 위해 **분산 피드백 기반 적응형 로짓 스케일링(VFLS)** 기법을 제안하였다. 핵심은 생성자 경로의 로짓 스케일을 동적으로 제어해 과도한 포화 구간을 완화하고, 로짓 분산 모니터링을 통해 붕괴 징후에 반응하는 폐루프 제어를 구축한 점이다.
 
-본 접근은 복잡한 구조 변경 없이 기존 GAN 파이프라인에 결합 가능하다는 실용적 장점이 있다. 다만 데이터셋 난이도에 따른 성능 분산 문제는 여전히 존재하며, 최종 학술지 제출본에서는 다중 시드 통계, 민감도 분석, 고난도 데이터셋 재현성 검증을 강화해야 한다.
+본 접근은 복잡한 구조 변경 없이 기존 GAN 파이프라인에 결합 가능하다는 실용적 장점이 있다. 다만 본 논문의 핵심 정량 결론은 BCE 기반 backbone 실험에 한정되며, DynGAN proxy 및 WGAN-GP 확장 결과는 참고용으로만 해석되어야 한다. 또한 데이터셋 난이도에 따른 성능 분산이 관찰되므로, 후속 연구에서는 다중 시드 기반 통계 보고, 민감도 분석, 고난도 데이터셋에서의 재현성 검증을 체계적으로 보강할 필요가 있다.
 
 본 논문의 정당화는 로짓 스케일링의 미분 분석과 실증 결과에 기반한다.
 
