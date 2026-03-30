@@ -411,24 +411,17 @@ class VFLSController:
         self.scale_down_factor = scale_down_factor
         self.scale_up_factor = scale_up_factor
         self.ema_decay = ema_decay
-        # Clip normalized signal to suppress occasional batch outliers.
-        self.signal_clip = 3.0
-        self.eps = 1e-8
         self._low_count = 0
         self._steps_since_scale_up = cooldown  # start ready
         self._s_mean = None
 
     def step(self, logits_fake):
         with torch.no_grad():
-            s_raw = float(logits_fake.var(unbiased=False).item())
-
-        # Use log-variance as control signal for better numerical stability.
-        s = math.log1p(max(s_raw, 0.0))
+            s = float(logits_fake.var().item())
         if self._s_mean is None:
             self._s_mean = s if s > 0 else 1.0
         self._s_mean = self.ema_decay * self._s_mean + (1.0 - self.ema_decay) * s
-        s_norm = s / (self._s_mean + self.eps)
-        s_norm = min(max(s_norm, 0.0), self.signal_clip)
+        s_norm = s / (self._s_mean + 1e-8)
 
         if s_norm < self.tau:
             self._low_count += 1
@@ -443,19 +436,10 @@ class VFLSController:
             self.T = max(self.T * self.scale_down_factor, self.T_min)
             self._steps_since_scale_up += 1
 
-        return self.T, s_raw
+        return self.T, s
 
     def scale(self, logits):
         return logits / self.T
-
-    def bce_generator_loss(self, logits, target, criterion):
-        """BCE on scaled logits with gradient-magnitude compensation.
-
-        Scaling logits by 1/T attenuates gradients by an additional 1/T factor.
-        Multiplying the loss by T keeps global gradient magnitude comparable
-        while preserving the intended logit-shape modulation.
-        """
-        return self.T * criterion(self.scale(logits), target)
 
 
 # ---------------------------------------------------------------------------
@@ -946,16 +930,11 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 d_fake_g = D(noise_fake_g)
                 if vfls_active is not None:
                     T, s_t = vfls_active.step(d_fake_g.detach())
-                    g_loss = vfls_active.bce_generator_loss(
-                        d_fake_g,
-                        torch.full((bs,), 1.0, device=device),
-                        bce,
-                    )
+                    g_logits = vfls_active.scale(d_fake_g)
                 else:
-                    g_loss = bce(
-                        d_fake_g,
-                        torch.full((bs,), 1.0, device=device),
-                    )
+                    g_logits = d_fake_g
+                g_loss = bce(g_logits,
+                             torch.full((bs,), 1.0, device=device))
                 g_loss.backward()
                 opt_G.step()
 
@@ -986,12 +965,9 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                     # Experimental combo: feature matching + VFLS-scaled BCE auxiliary term
                     d_fake_g = D(fake)
                     T, s_t = vfls_active.step(d_fake_g.detach())
+                    g_logits = vfls_active.scale(d_fake_g)
                     aux_w = cfg.get("improvedteq_vfls_aux_weight", 0.5)
-                    adv_aux = vfls_active.bce_generator_loss(
-                        d_fake_g,
-                        torch.full((bs,), 1.0, device=device),
-                        bce,
-                    )
+                    adv_aux = bce(g_logits, torch.full((bs,), 1.0, device=device))
                     g_loss = feat_loss + aux_w * adv_aux
                 else:
                     g_loss = feat_loss
@@ -1024,17 +1000,10 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 if vfls_active is not None:
                     # Experimental combo: apply VFLS after DynGAN scaling
                     T, s_t = vfls_active.step(g_logits.detach())
-                    g_loss = vfls_active.bce_generator_loss(
-                        g_logits,
-                        torch.full((bs,), 1.0, device=device),
-                        bce,
-                    )
-                else:
-                    g_loss = bce(
-                        g_logits,
-                        torch.full((bs,), 1.0, device=device),
-                    )
+                    g_logits = vfls_active.scale(g_logits)
 
+                g_loss = bce(g_logits,
+                             torch.full((bs,), 1.0, device=device))
                 g_loss.backward()
                 opt_G.step()
 
@@ -1061,11 +1030,10 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 if vfls_active is not None:
                     # VFLS-augmented model
                     T, s_t = vfls_active.step(d_fake_g.detach())
-                    g_loss = vfls_active.bce_generator_loss(
-                        d_fake_g,
-                        torch.full((bs,), 1.0, device=device),
-                        bce,
-                    )
+                    logits_scaled = vfls_active.scale(d_fake_g)
+                    g_loss = bce(
+                        logits_scaled,
+                        torch.full((bs,), 1.0, device=device))
                 else:
                     # Pure base model (DCGAN / SNGAN)
                     g_loss = bce(
