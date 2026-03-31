@@ -1,14 +1,11 @@
 {
-  "suite_name": "baseline_all",
+  "suite_name": "baseline_core",
   "data_root": "./data",
-  "outputs_root": "./outputs",
+  "outputs_root": "./outputs_baseline",
   "datasets": [
     "mnist",
     "fashion_mnist",
-    "cifar10",
-    "svhn",
-    "celeba",
-    "tiny_imagenet"
+    "cifar10"
   ],
   "models": [
     "dcgan",

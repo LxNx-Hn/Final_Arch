@@ -68,8 +68,11 @@ VFLS 코드 수정 시에는 VFLS 모델만 재실행하면 됩니다.
 
 또는 원하는 config를 직접 지정:
 ```bash
-# Baseline (1회)
+# Baseline 코어 (3 데이터셋, 1회)
 python scripts/run_suite.py --config configs/suite_config_baseline.json
+
+# Baseline 풀 (6 데이터셋, 풀 실험 시)
+python scripts/run_suite.py --config configs/suite_config_baseline_full.json
 
 # VFLS: 코어 실험 (CIFAR-10, DCGAN/SNGAN)
 python scripts/run_suite.py --config configs/suite_config_priority.json
@@ -100,10 +103,11 @@ python scripts/run_suite.py --config configs/suite_config.json
 
 | 파일 | 용도 | 모델 | 데이터셋 | 조합 수 |
 |------|------|------|------|------:|
-| `suite_config_baseline.json` | **Baseline 1회 실행** | dcgan, sngan, wgan_gp, diffusion_gan, dyngan, improvedteq | 6개 (풀) | 108 |
+| `suite_config_baseline.json` | **Baseline 코어 (1회)** | 6 base models | mnist, fashion, cifar10 | 54 |
+| `suite_config_baseline_full.json` | **Baseline 풀 (1회)** | 6 base models | 6개 전체 | 108 |
 | `suite_config_priority.json` | **코어 VFLS 검증** | dcgan/sngan `_fixed`, `_warmup` | cifar10 | 12 |
 | `suite_config_budget20.json` | **중간 VFLS 검증** | 4종 × `_fixed`, `_warmup` | mnist, fashion_mnist, cifar10 | 72 |
-| `suite_config.json` | **전체 VFLS 벤치마크** | 4종 × `_fixed`, `_warmup` | 6개 (풀) | 144 |
+| `suite_config.json` | **전체 VFLS 벤치마크** | 4종 × `_fixed`, `_warmup` | 6개 전체 | 144 |
 
 > **핵심**: Baseline은 시드 고정이므로 1회만 돌리면 됩니다. VFLS 코드 수정 시 baseline은 재실행 불필요.
 
