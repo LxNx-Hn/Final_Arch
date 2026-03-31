@@ -383,26 +383,23 @@ def gradient_penalty(D, real, fake, device):
 # vfls Controller (variance-feedback logit scaling)
 # ---------------------------------------------------------------------------
 
-class vflsController:
+class VFLSController:
     """
-    Variance-Feedback Logit Scaling (vfls) controller.
+    RS-VFLS (Robust Sigmoid-based Variance-Focused Loss Scaling) controller.
 
-    Monitors S(t) = Var(D(G(z))) against a fixed baseline established during
-    initial calibration.  Three mechanisms maintain training stability:
+    Adaptive temperature scaling for GAN generator training:
 
-    1. Asymmetric decay:
-        Only decay T when s_norm is clearly in the safe zone (> 1.5*tau).
-        Prevents T from collapsing back to T_min after every scale-up event.
+    1. Inverse Ratio: ratio = Var(sigmoid(real)) / (Var(sigmoid(fake)) + eps)
+       Measures relative diversity rather than absolute variance.
 
-    2. Absolute baseline anchor:
-        Collects initial `baseline_steps` of variance samples to establish a
-        fixed reference.  s_norm is computed against this anchor instead of a
-        self-referential EMA, enabling detection of slow discriminator drift.
+    2. Input EMA: Smooths the ratio signal (not the temperature) for
+       reactive yet stable control.
 
-    3. Emergency brake (D loss monitoring):
-        Monitors D loss directly.  When D loss drops to < emergency_ratio of
-        its EMA (indicating sudden discriminator dominance), T is immediately
-        set to T_max.  Only applies to positive-valued losses (BCE-based).
+    3. Rectified Sigmoid: T = 1.0 + (T_max-1.0) * max(0, sig(beta*(r-tau))-0.5)*2
+       Ensures T=1.0 (no intervention) below tau, smooth increase above.
+
+    4. Auto-tuning: First `baseline_n` steps collect ratio distribution;
+       tau is set to the 75th percentile automatically.
     """
 
     def __init__(
@@ -412,61 +409,19 @@ class vflsController:
         scale_down_factor=0.995, scale_up_factor=1.3,
         ema_decay=0.95,
         baseline_steps=50,
-        safe_zone_threshold=1.2,
-        d_loss_ema_decay=0.95,
-        d_loss_emergency_ratio=0.3,
+        beta=3.0,
     ):
         self.tau = tau
-        self.k = k
-        self.cooldown = cooldown
         self.T = T_init
         self.T_min = T_min
         self.T_max = T_max
-        self.scale_down_factor = scale_down_factor
-        self.scale_up_factor = scale_up_factor
         self.ema_decay = ema_decay
-        self._low_count = 0
-        self._steps_since_scale_up = cooldown
+        self.beta = beta
 
-        # Absolute baseline
+        # RS-VFLS baseline auto-tuning
+        self.baseline_n = baseline_steps
         self._baseline_buffer = []
-        self._baseline_n = baseline_steps
-        self._s_baseline = None
         self._s_mean = None
-
-        # Asymmetric decay threshold
-        self._safe_zone = safe_zone_threshold
-
-        # Emergency brake
-        self._d_loss_ema = None
-        self._d_loss_ema_decay = d_loss_ema_decay
-        self._d_loss_emergency_ratio = d_loss_emergency_ratio
-        self._emergency_active = False
-
-    def step(self, logits_fake, d_loss=None):
-        with torch.no_grad():
-            s = float(logits_fake.var().item())
-
-        # --- Emergency Brake (highest priority, BCE-based only) ---
-        if d_loss is not None and d_loss > 0:
-            if self._d_loss_ema is None:
-                self._d_loss_ema = d_loss
-            self._d_loss_ema = (self._d_loss_ema_decay * self._d_loss_ema
-                               + (1 - self._d_loss_ema_decay) * d_loss)
-
-            if d_loss < self._d_loss_ema * self._d_loss_emergency_ratio:
-                self.T = self.T_max
-                self._emergency_active = True
-                self._low_count = 0
-                return self.T, s
-
-            if self._emergency_active and d_loss > self._d_loss_ema * 0.6:
-                self._emergency_active = False
-
-        if self._emergency_active:
-            return self.T, s
-
-        self._baseline_buffer = None
 
     def step(self, logits_fake, var_real_sigmoid):
         """
@@ -494,12 +449,15 @@ class vflsController:
             if len(self._baseline_buffer) >= self.baseline_n:
                 # Use 75th percentile as a robust 'safe-zone' upper bound
                 self.tau = float(np.percentile(self._baseline_buffer, 75))
+                self.tau = max(self.tau, 1e-6)
                 self._baseline_buffer = None  # End baseline phase
             return 1.0, s_fake_sig, self._s_mean
 
         # T Calculation: Continuous Rectified Sigmoid
-        # sig(0) = 0.5. Subtracting 0.5 and multiplying by 2 maps [0.5, 1.0] -> [0.0, 1.0]
-        raw_sig = 1.0 / (1.0 + math.exp(-self.beta * (self._s_mean - self.tau)))
+        # Numerically stable sigmoid via clipping
+        z = self.beta * (self._s_mean - self.tau)
+        z_clipped = max(min(z, 50.0), -50.0)
+        raw_sig = 1.0 / (1.0 + math.exp(-z_clipped))
         scaled_penalty = max(0.0, (raw_sig - 0.5) * 2.0)
         self.T = 1.0 + (self.T_max - 1.0) * scaled_penalty
 
@@ -888,18 +846,12 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
 
         vfls = VFLSController(
             tau=vfls_params["tau"],
-            k=vfls_params["k"],
-            cooldown=vfls_params["cooldown"],
             T_init=vfls_params["T_init"],
             T_min=vfls_params["T_min"],
             T_max=vfls_params["T_max"],
-            scale_down_factor=vfls_params["scale_down_factor"],
-            scale_up_factor=vfls_params["scale_up_factor"],
+            baseline_steps=cfg.get("vfls_baseline_steps", 50),
+            beta=3.0,
         )
-        # Internal state for auto-tuning
-        vfls.beta = 3.0
-        vfls.baseline_n = 50
-        vfls._baseline_buffer = []
 
     if base_model == "dyngan":
         dyngan_ctl = DynGANController(
