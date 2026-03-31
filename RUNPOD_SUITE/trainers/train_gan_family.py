@@ -1,5 +1,5 @@
 """
-train_gan_family.py – GAN family benchmark trainer (paper-inspired).
+train_gan_family.py ??GAN family benchmark trainer (paper-inspired).
 
 Base models:
     - dcgan         : Radford et al. 2015 (DCGAN)
@@ -13,7 +13,7 @@ Note:
     Some baselines are simplified proxies and do not reimplement every component
     from the original papers. Main claims should be interpreted accordingly.
 
-VFLS plug-in variants (append _fixed or _warmup to any compatible base model):
+vfls plug-in variants (append _fixed or _warmup to any compatible base model):
     - dcgan_fixed, dcgan_warmup
   - sngan_fixed, sngan_warmup
   - wgan_gp_fixed, wgan_gp_warmup
@@ -77,7 +77,7 @@ def load_config(path):
     return cfg
 
 
-VFLS_COMPATIBLE_BASES = {
+vfls_COMPATIBLE_BASES = {
     "dcgan",
     "sngan",
     "wgan_gp",
@@ -101,15 +101,15 @@ def parse_model_name(name):
     """Parse model name into (base_model, vfls_mode, overrides).
 
     Examples:
-        'dcgan'                → ('dcgan', None, {})
-        'sngan_fixed'          → ('sngan', 'fixed', {})
-        'wgan_gp_warmup'       → ('wgan_gp', 'warmup', {})
-        'dcgan_fixed_tau0.5'   → ('dcgan', 'fixed', {'vfls_tau': 0.5})
-        'diffusion_gan_fixed'  → ('diffusion_gan', 'fixed', {})
-        'improvedteq_fixed'    → ('improvedteq', 'fixed', {})
-        'dyngan_warmup'        → ('dyngan', 'warmup', {})
+        'dcgan'                ??('dcgan', None, {})
+        'sngan_fixed'          ??('sngan', 'fixed', {})
+        'wgan_gp_warmup'       ??('wgan_gp', 'warmup', {})
+        'dcgan_fixed_tau0.5'   ??('dcgan', 'fixed', {'vfls_tau': 0.5})
+        'diffusion_gan_fixed'  ??('diffusion_gan', 'fixed', {})
+        'improvedteq_fixed'    ??('improvedteq', 'fixed', {})
+        'dyngan_warmup'        ??('dyngan', 'warmup', {})
     """
-    # Check for VFLS suffix
+    # Check for vfls suffix
     for suffix in ('_warmup', '_fixed'):
         if suffix in name:
             base, tail = name.split(suffix, 1)
@@ -122,11 +122,11 @@ def parse_model_name(name):
                     f"or '{base}{suffix}_<modifier>'."
                 )
 
-            if base not in VFLS_COMPATIBLE_BASES:
+            if base not in vfls_COMPATIBLE_BASES:
                 raise ValueError(
                     f"Model '{name}' is invalid: '{base}' does not support "
-                    f"VFLS suffixes (_fixed/_warmup). "
-                    f"Allowed bases: {sorted(VFLS_COMPATIBLE_BASES)}"
+                    f"vfls suffixes (_fixed/_warmup). "
+                    f"Allowed bases: {sorted(vfls_COMPATIBLE_BASES)}"
                 )
             
             # Handle ablation overrides like _fixed_tau0.5
@@ -203,7 +203,7 @@ def get_dataset(name, root, image_size):
 
 
 # ---------------------------------------------------------------------------
-# Generator (shared across all models — DCGAN architecture)
+# Generator (shared across all models ??DCGAN architecture)
 # ---------------------------------------------------------------------------
 
 class Generator(nn.Module):
@@ -320,7 +320,7 @@ class DiscriminatorWGAN(nn.Module):
 
 class DiscriminatorWithFeatures(nn.Module):
     """Discriminator that exposes intermediate features for feature matching
-    (Salimans et al. 2016 — Improved Techniques)."""
+    (Salimans et al. 2016 ??Improved Techniques)."""
 
     def __init__(self, ndf=64, nc=3):
         super().__init__()
@@ -380,12 +380,12 @@ def gradient_penalty(D, real, fake, device):
 
 
 # ---------------------------------------------------------------------------
-# VFLS Controller (variance-feedback logit scaling)
+# vfls Controller (variance-feedback logit scaling)
 # ---------------------------------------------------------------------------
 
-class VFLSController:
+class vflsController:
     """
-    Variance-Feedback Logit Scaling (VFLS) controller.
+    Variance-Feedback Logit Scaling (vfls) controller.
 
     Monitors S(t) = Var(D(G(z))) against a fixed baseline established during
     initial calibration.  Three mechanisms maintain training stability:
@@ -466,48 +466,53 @@ class VFLSController:
         if self._emergency_active:
             return self.T, s
 
-        # --- Absolute baseline collection ---
-        if self._s_baseline is None:
-            self._baseline_buffer.append(s)
-            if len(self._baseline_buffer) >= self._baseline_n:
-                self._s_baseline = float(np.mean(self._baseline_buffer))
-                self._s_baseline = max(self._s_baseline, 1e-6)
-            return self.T, s  # no T changes during baseline collection
+        self._baseline_buffer = None
 
-        # Smooth current signal
+    def step(self, logits_fake, var_real_sigmoid):
+        """
+        RS-VFLS (Robust Sigmoid-based VFLS) final logic.
+
+        1. Inverse Ratio: ratio_batch = S_real / (S_fake + eps)
+        2. Input EMA: ratio_ema smoothed for stability
+        3. Rectified Sigmoid: Smooth T increase from tau without jump
+        """
+        with torch.no_grad():
+            probs_fake = torch.sigmoid(logits_fake)
+            s_fake_sig = float(probs_fake.var().item())
+
+        denom = max(s_fake_sig, 1e-8)
+        ratio_batch = var_real_sigmoid / denom
+
+        # Smooth the input signal
         if self._s_mean is None:
-            self._s_mean = s
-        self._s_mean = self.ema_decay * self._s_mean + (1.0 - self.ema_decay) * s
+            self._s_mean = ratio_batch
+        self._s_mean = self.ema_decay * self._s_mean + (1.0 - self.ema_decay) * ratio_batch
 
-        # Compare against FIXED baseline (not self-referential)
-        s_norm = self._s_mean / (self._s_baseline + 1e-8)
+        # Handling Baseline Phase and tau Auto-tuning
+        if self._baseline_buffer is not None:
+            self._baseline_buffer.append(ratio_batch)
+            if len(self._baseline_buffer) >= self.baseline_n:
+                # Use 75th percentile as a robust 'safe-zone' upper bound
+                self.tau = float(np.percentile(self._baseline_buffer, 75))
+                self._baseline_buffer = None  # End baseline phase
+            return 1.0, s_fake_sig, self._s_mean
 
-        if s_norm < self.tau:
-            self._low_count += 1
-        else:
-            self._low_count = 0
+        # T Calculation: Continuous Rectified Sigmoid
+        # sig(0) = 0.5. Subtracting 0.5 and multiplying by 2 maps [0.5, 1.0] -> [0.0, 1.0]
+        raw_sig = 1.0 / (1.0 + math.exp(-self.beta * (self._s_mean - self.tau)))
+        scaled_penalty = max(0.0, (raw_sig - 0.5) * 2.0)
+        self.T = 1.0 + (self.T_max - 1.0) * scaled_penalty
 
-        if self._low_count >= self.k and self._steps_since_scale_up >= self.cooldown:
-            self.T = min(self.T * self.scale_up_factor, self.T_max)
-            self._low_count = 0
-            self._steps_since_scale_up = 0
-        else:
-            # Asymmetric decay: only when clearly healthy
-            if s_norm > self._safe_zone:
-                self.T = max(self.T * self.scale_down_factor, self.T_min)
-            # else: hold T (no decay in uncertain zone)
-            self._steps_since_scale_up += 1
-
-        return self.T, s
+        return self.T, s_fake_sig, self._s_mean
 
     def scale(self, logits):
         return logits / self.T
 
 
 # ---------------------------------------------------------------------------
-# DynGAN Controller (distinct from VFLS — more aggressive, mode-collapse focused)
+# DynGAN Controller (distinct from VFLS ??more aggressive, mode-collapse focused)
 # Per DynGAN (IEEE TPAMI 2024): detects collapsed samples via
-# discriminator output thresholding → triggers strong scale-up
+# discriminator output thresholding ??triggers strong scale-up
 # ---------------------------------------------------------------------------
 
 class DynGANController:
@@ -545,7 +550,7 @@ class DynGANController:
 
         recent_div = np.mean(self._d_fake_history)
 
-        # Low diversity in discriminator outputs → possible mode collapse
+        # Low diversity in discriminator outputs ??possible mode collapse
         if recent_div < self.collapse_threshold * 0.1:
             self.T = min(self.T * self.scale_up_factor, self.T_max)
         else:
@@ -580,7 +585,7 @@ def export_fid_samples(G, device, nz, out_dir, n=10_000, batch_size=256):
             bs = min(batch_size, n - idx)
             z = torch.randn(bs, nz, 1, 1, device=device)
             imgs = G(z)
-            imgs = (imgs + 1.0) / 2.0  # [-1,1] → [0,1]
+            imgs = (imgs + 1.0) / 2.0  # [-1,1] ??[0,1]
             imgs = imgs.cpu()
             for i in range(bs):
                 # Convert to RGB PIL image
@@ -690,7 +695,7 @@ def export_real_images(dataset, out_dir, n=10_000):
     count = 0
     for i in range(min(n, len(dataset))):
         img_t, _ = dataset[i]
-        img_t = (img_t + 1.0) / 2.0  # [-1,1] → [0,1]
+        img_t = (img_t + 1.0) / 2.0  # [-1,1] ??[0,1]
         arr = (img_t.permute(1, 2, 0).numpy() * 255).clip(0, 255).astype(np.uint8)
         if arr.shape[2] == 1:
             arr = arr.squeeze(2)
@@ -890,10 +895,11 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
             T_max=vfls_params["T_max"],
             scale_down_factor=vfls_params["scale_down_factor"],
             scale_up_factor=vfls_params["scale_up_factor"],
-            baseline_steps=cfg.get("vfls_baseline_steps", 50),
-            safe_zone_threshold=cfg.get("vfls_safe_zone", 1.2),
-            d_loss_emergency_ratio=cfg.get("vfls_emergency_ratio", 0.3),
         )
+        # Internal state for auto-tuning
+        vfls.beta = 3.0
+        vfls.baseline_n = 50
+        vfls._baseline_buffer = []
 
     if base_model == "dyngan":
         dyngan_ctl = DynGANController(
@@ -918,6 +924,7 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
 
     g_last = 0.0
     d_last = 0.0
+    last_real_var_sig = 0.01  # Initial placeholder for Real variance
     training_steps = []
     global_step = 0
 
@@ -957,13 +964,17 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                     d_loss.backward()
                     opt_D.step()
 
+                    # Keep track of Real variance for RS-VFLS
+                    with torch.no_grad():
+                        last_real_var_sig = float(torch.sigmoid(d_real).var().item())
+
                 # Train generator
                 opt_G.zero_grad()
                 z = torch.randn(bs, zdim, 1, 1, device=device)
                 fake = G(z)
                 d_fake_g = D(fake)
                 if vfls_active is not None:
-                    T, s_t = vfls_active.step(d_fake_g.detach(), d_loss=float(d_loss.item()))
+                    T, s_t, r_ema = vfls_active.step(d_fake_g.detach(), last_real_var_sig)
                     g_loss = -(vfls_active.scale(d_fake_g)).mean()
                 else:
                     g_loss = -d_fake_g.mean()
@@ -987,6 +998,10 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 d_loss.backward()
                 opt_D.step()
 
+                # Keep track of Real variance for RS-VFLS
+                with torch.no_grad():
+                    last_real_var_sig = float(torch.sigmoid(d_real).var().item())
+
                 opt_G.zero_grad()
                 z = torch.randn(bs, zdim, 1, 1, device=device)
                 fake = G(z)
@@ -994,7 +1009,7 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                     fake + sigma * torch.randn_like(fake), -1, 1)
                 d_fake_g = D(noise_fake_g)
                 if vfls_active is not None:
-                    T, s_t = vfls_active.step(d_fake_g.detach(), d_loss=float(d_loss.item()))
+                    T, s_t, r_ema = vfls_active.step(d_fake_g.detach(), last_real_var_sig)
                     g_logits = vfls_active.scale(d_fake_g)
                 else:
                     g_logits = d_fake_g
@@ -1017,6 +1032,10 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 d_loss.backward()
                 opt_D.step()
 
+                # Keep track of Real variance for RS-VFLS
+                with torch.no_grad():
+                    last_real_var_sig = float(torch.sigmoid(d_real).var().item())
+
                 # G step: Feature matching loss (Salimans 2016)
                 opt_G.zero_grad()
                 z = torch.randn(bs, zdim, 1, 1, device=device)
@@ -1029,7 +1048,7 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 if vfls_active is not None:
                     # Experimental combo: feature matching + VFLS-scaled BCE auxiliary term
                     d_fake_g = D(fake)
-                    T, s_t = vfls_active.step(d_fake_g.detach(), d_loss=float(d_loss.item()))
+                    T, s_t, r_ema = vfls_active.step(d_fake_g.detach(), last_real_var_sig)
                     g_logits = vfls_active.scale(d_fake_g)
                     aux_w = cfg.get("improvedteq_vfls_aux_weight", 0.5)
                     adv_aux = bce(g_logits, torch.full((bs,), 1.0, device=device))
@@ -1054,6 +1073,10 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 d_loss.backward()
                 opt_D.step()
 
+                # Keep track of Real variance for RS-VFLS
+                with torch.no_grad():
+                    last_real_var_sig = float(torch.sigmoid(d_real).var().item())
+
                 # G step with dynamic temperature
                 opt_G.zero_grad()
                 z = torch.randn(bs, zdim, 1, 1, device=device)
@@ -1064,7 +1087,7 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
 
                 if vfls_active is not None:
                     # Experimental combo: apply VFLS after DynGAN scaling
-                    T, s_t = vfls_active.step(g_logits.detach(), d_loss=float(d_loss.item()))
+                    T, s_t, r_ema = vfls_active.step(g_logits.detach(), last_real_var_sig)
                     g_logits = vfls_active.scale(g_logits)
 
                 g_loss = bce(g_logits,
@@ -1086,6 +1109,10 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 d_loss.backward()
                 opt_D.step()
 
+                # Keep track of Real variance for RS-VFLS
+                with torch.no_grad():
+                    last_real_var_sig = float(torch.sigmoid(d_real).var().item())
+
                 # G step
                 opt_G.zero_grad()
                 z = torch.randn(bs, zdim, 1, 1, device=device)
@@ -1094,7 +1121,7 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
 
                 if vfls_active is not None:
                     # VFLS-augmented model
-                    T, s_t = vfls_active.step(d_fake_g.detach(), d_loss=float(d_loss.item()))
+                    T, s_t, r_ema = vfls_active.step(d_fake_g.detach(), last_real_var_sig)
                     logits_scaled = vfls_active.scale(d_fake_g)
                     g_loss = bce(
                         logits_scaled,
@@ -1116,7 +1143,7 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
             T_log = 1.0
             S_log = 0.0
             if vfls_active is not None and dyngan_ctl is not None and base_model == "dyngan":
-                # Effective total scale for dyngan+VFLS experimental combo
+                # Effective total scale for dyngan+vfls experimental combo
                 T_log = vfls_active.T * dyngan_ctl.T
                 S_log = vfls_active._s_mean or 0.0
             elif vfls_active is not None:
@@ -1132,7 +1159,8 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 "loss_D": round(d_last, 6),
                 "loss_G": round(g_last, 6),
                 "T": round(T_log, 6),
-                "S_ema": round(S_log, 6),
+                "S_fake": round(S_log, 6),
+                "VarRealSig": round(last_real_var_sig, 6),
             })
 
             if step_i % 200 == 0:
@@ -1217,7 +1245,7 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
     with open(out_dir / "run_log.json", "w", encoding="utf-8") as f:
         json.dump(run_log, f, indent=2)
 
-    print(f"[train] Done: {model_name}/{dataset_name} — "
+    print(f"[train] Done: {model_name}/{dataset_name} ??"
           f"FID={metrics['fid']}, IS={metrics['is_mean']}, "
           f"KID={metrics['kid_mean']}, "
           f"pxPrec={px_prec}, pxRec={px_rec}")
