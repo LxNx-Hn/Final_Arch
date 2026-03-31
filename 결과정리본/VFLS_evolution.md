@@ -180,6 +180,8 @@ T = 1.0 + (T_max - 1.0) * max(0, raw - 0.5) * 2
 
 ## 전 버전 요약
 
+> 모든 실험 결과는 **CIFAR-10** 기준. MNIST는 별도 명시.
+
 | | V0 (TDAN) | V1 (VFLS) | V2 (log분산) | V3 (RS-VFLS) | V3.1 (Dir.C) |
 |---|---|---|---|---|---|
 | **커밋** | `81e7a5d`→`1bfac75` | `8bfe08f`+ | `fc13599` | `e29c419` | 현재 |
@@ -189,9 +191,10 @@ T = 1.0 + (T_max - 1.0) * max(0, raw - 0.5) * 2
 | **감쇠** | 대칭 | **비대칭** | 대칭 | N/A (sigmoid) | 동일 |
 | **제어** | 이산 ×1.25 | 이산 ×1.3 | 이산 ×1.3 | **연속 sigmoid** | 동일 |
 | **안전장치** | 없음 | **Emergency brake** | signal_clip | 없음 | 없음 |
-| **DCGAN** | ❌ | 💀(151/280) | ✅✅(69.78) | ✅(91.20) | ❓ |
-| **SNGAN** | ? | ✅(40.41) | ? | ≈base(43.20) | ❓ |
-| **MNIST** | ❌ T고정 | ❌ T고정 | ❌ T고정 | T고정(버그) | ❓ |
+| **DCGAN/C10** | ❌ | 💀(151/280) | ✅✅(69.78) | ✅(91.20) | ❓ |
+| **SNGAN/C10** | ? | ✅(40.41) | ? | ≈base(43.20) | ❓ |
+| **DCGAN/MNIST** | ❌ T고정 | ❌ T고정 | ❌ T고정 | 미검증 | ❓ |
+| **데이터셋** | CIFAR-10 | CIFAR-10 | CIFAR-10(1시드) | CIFAR-10(3시드) | CIFAR-10(3시드) |
 
 ### 공통 실패 패턴
 **모든 MNIST 실패 + V3 버그의 근본 원인은 동일**: D의 학습 속도/상태에 대한 잘못된 가정.
@@ -203,19 +206,25 @@ T = 1.0 + (T_max - 1.0) * max(0, raw - 0.5) * 2
 ## 버전 간 핵심 변화 한줄 요약
 
 ```
-V0 → V0.5  "Temperature" 열역학 용어 부정확 → GAN-ATS로 1차 정정
-V0 → V1    자기참조 EMA → 절대 baseline anchor (slow drift 대응) → ✅ SNGAN FID 40.41 달성
-V0 → V1    대칭 감쇠 → 비대칭 감쇠 (T가 너무 빨리 내려가는 문제) → ✅ T 유지력 향상
-V0 → V1    안전장치 없음 → Emergency brake 추가 (D loss 급락 감지) → ❌ DCGAN에서 과반응 → 붕괴 원인
-V1 → V2    Var(logits) → log1p(Var) (스케일 차이에 덜 민감) → ✅✅ DCGAN FID 69.78 (최고 성능)
-V1 → V2    baseline anchor 제거 → 자기참조 EMA 복귀 (V1 anchor가 DCGAN에서 과반응)
-V1 → V2    Emergency brake 제거 → signal_clip으로 대체 (brake가 DCGAN을 죽임) → ✅ DCGAN 붕괴 해결
-V1 → V2    gradient 보상 메서드 추가 (T 스케일링에 의한 gradient 축소 보정) → ✅ 학습 안정성 기여 가능성
-V2 → V3    절대 분산 → 상대 비율 Var(sig(real))/Var(sig(fake)) (D 학습속도 무관하게) → ✅ 이론적으로 올바른 방향
-V2 → V3    이산 승수 조절 → 연속 Rectified Sigmoid (불연속 점프 제거) → ✅ τ 근처에서 부드러운 전환
-V2 → V3    log1p + signal_clip 제거 (ratio가 이미 정규화된 신호)
-V2 → V3    gradient 보상 제거 → ❓ V3.1 결과로 영향 확인 필요
-V2 → V3    auto-tuning 도입 (초기 50step P75 → tau 자동 설정) → ❌ D 미학습 상태에서 tau 폭주 → T=1.0 고정
-V3 → V3.1  auto-tuning 제거 → 고정 tau=1.5 (초기 ratio 폭주 문제) → ❓ 실험 중
-V3 → V3.1  ratio 클리핑 추가 clip_max=5.0 (D 미학습 시 극단값 방지) → ❓ 실험 중
+[V0 → V1]
+  변경: 자기참조EMA→baseline anchor, 대칭→비대칭 감쇠, Emergency brake 추가
+  장점: SNGAN+CIFAR-10 FID 40.41 (baseline 44.20 대비 -3.79) ✅
+  단점: DCGAN+CIFAR-10 붕괴 (FID 151/280) — Emergency brake 과반응 💀
+
+[V1 → V2]
+  변경: Var→log1p(Var), brake 제거→signal_clip, gradient 보상 추가
+  장점: DCGAN+CIFAR-10 FID 69.78 (baseline 122.21 대비 -52.43) ✅✅ ← 전 버전 통틀어 최고
+  단점: DCGAN+MNIST T=2.0 고정 → 성능 악화 ❌
+
+[V2 → V3]
+  변경: 절대분산→상대비율, 이산→연속sigmoid, auto-tuning 도입
+  장점: 없음 — tau 폭주 버그로 T=1.0 고정, 사실상 baseline과 동일 ❌
+  단점: DCGAN+CIFAR-10 FID 91.20 (V2의 69.78 대비 후퇴)
+       SNGAN+CIFAR-10 FID 43.20 (V1의 40.41 대비 후퇴)
+
+[V3 → V3.1]
+  변경: auto-tuning 제거→고정 tau=1.5, ratio 클리핑 5.0
+  장점: ❓ CIFAR-10 실험 중
+  단점: ❓ MNIST 미검증
 ```
+
