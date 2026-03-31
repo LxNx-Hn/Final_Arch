@@ -11,20 +11,14 @@
     "tiny_imagenet"
   ],
   "models": [
-    "dcgan",
     "dcgan_fixed",
     "dcgan_warmup",
-    "wgan_gp",
     "wgan_gp_fixed",
     "wgan_gp_warmup",
-    "sngan",
     "sngan_fixed",
     "sngan_warmup",
-    "diffusion_gan",
     "diffusion_gan_fixed",
-    "diffusion_gan_warmup",
-    "dyngan",
-    "improvedteq"
+    "diffusion_gan_warmup"
   ],
   "seeds": [
     42,

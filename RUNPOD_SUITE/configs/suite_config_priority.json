@@ -6,10 +6,8 @@
     "cifar10"
   ],
   "models": [
-    "dcgan",
     "dcgan_fixed",
     "dcgan_warmup",
-    "sngan",
     "sngan_fixed",
     "sngan_warmup"
   ],
