@@ -391,46 +391,30 @@ class VFLSController:
 
     1. Inverse Ratio: ratio = Var(sigmoid(real)) / (Var(sigmoid(fake)) + eps)
        Measures relative diversity rather than absolute variance.
+       Clipped to [0, clip_max] to prevent early-training explosion.
 
-    2. Input EMA: Smooths the ratio signal (not the temperature) for
-       reactive yet stable control.
+    2. Input EMA: Smooths the clipped ratio signal for reactive yet stable control.
 
     3. Rectified Sigmoid: T = 1.0 + (T_max-1.0) * max(0, sig(beta*(r-tau))-0.5)*2
        Ensures T=1.0 (no intervention) below tau, smooth increase above.
-
-    4. Auto-tuning: First `baseline_n` steps collect ratio distribution;
-       tau is set to the 75th percentile automatically.
     """
 
     def __init__(
         self,
-        tau=0.8, k=5, cooldown=20,
-        T_init=1.0, T_min=1.0, T_max=2.0,
-        scale_down_factor=0.995, scale_up_factor=1.3,
+        tau=1.5, T_max=2.0,
         ema_decay=0.95,
-        baseline_steps=50,
         beta=3.0,
+        clip_max=5.0,
     ):
         self.tau = tau
-        self.T = T_init
-        self.T_min = T_min
+        self.T = 1.0
         self.T_max = T_max
         self.ema_decay = ema_decay
         self.beta = beta
-
-        # RS-VFLS baseline auto-tuning
-        self.baseline_n = baseline_steps
-        self._baseline_buffer = []
+        self.clip_max = clip_max
         self._s_mean = None
 
     def step(self, logits_fake, var_real_sigmoid):
-        """
-        RS-VFLS (Robust Sigmoid-based VFLS) final logic.
-
-        1. Inverse Ratio: ratio_batch = S_real / (S_fake + eps)
-        2. Input EMA: ratio_ema smoothed for stability
-        3. Rectified Sigmoid: Smooth T increase from tau without jump
-        """
         with torch.no_grad():
             probs_fake = torch.sigmoid(logits_fake)
             s_fake_sig = float(probs_fake.var().item())
@@ -438,23 +422,15 @@ class VFLSController:
         denom = max(s_fake_sig, 1e-8)
         ratio_batch = var_real_sigmoid / denom
 
+        # Clip to prevent early-training explosion
+        ratio_clipped = min(ratio_batch, self.clip_max)
+
         # Smooth the input signal
         if self._s_mean is None:
-            self._s_mean = ratio_batch
-        self._s_mean = self.ema_decay * self._s_mean + (1.0 - self.ema_decay) * ratio_batch
+            self._s_mean = ratio_clipped
+        self._s_mean = self.ema_decay * self._s_mean + (1.0 - self.ema_decay) * ratio_clipped
 
-        # Handling Baseline Phase and tau Auto-tuning
-        if self._baseline_buffer is not None:
-            self._baseline_buffer.append(ratio_batch)
-            if len(self._baseline_buffer) >= self.baseline_n:
-                # Use 75th percentile as a robust 'safe-zone' upper bound
-                self.tau = float(np.percentile(self._baseline_buffer, 75))
-                self.tau = max(self.tau, 1e-6)
-                self._baseline_buffer = None  # End baseline phase
-            return 1.0, s_fake_sig, self._s_mean
-
-        # T Calculation: Continuous Rectified Sigmoid
-        # Numerically stable sigmoid via clipping
+        # Rectified Sigmoid
         z = self.beta * (self._s_mean - self.tau)
         z_clipped = max(min(z, 50.0), -50.0)
         raw_sig = 1.0 / (1.0 + math.exp(-z_clipped))
@@ -832,25 +808,11 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
     dyngan_ctl = None
 
     if vfls_mode is not None:
-        # VFLS controller for any base model with _fixed or _warmup suffix
-        vfls_params = {
-            "tau": cfg.get("vfls_tau", 0.8),
-            "k": cfg.get("vfls_k", 5),
-            "cooldown": cfg.get("vfls_cooldown", 20),
-            "T_init": 1.0, "T_min": 1.0, "T_max": 2.0,
-            "scale_down_factor": cfg.get("vfls_scale_down_factor", 0.995),
-            "scale_up_factor": cfg.get("vfls_scale_up_factor", 1.3),
-        }
-        # Apply name-based overrides (ablation support)
-        vfls_params.update(name_overrides)
-
         vfls = VFLSController(
-            tau=vfls_params["tau"],
-            T_init=vfls_params["T_init"],
-            T_min=vfls_params["T_min"],
-            T_max=vfls_params["T_max"],
-            baseline_steps=cfg.get("vfls_baseline_steps", 50),
+            tau=cfg.get("vfls_tau", 1.5),
+            T_max=2.0,
             beta=3.0,
+            clip_max=5.0,
         )
 
     if base_model == "dyngan":
