@@ -224,7 +224,39 @@ T = 1.0 + (T_max - 1.0) * max(0, raw - 0.5) * 2
 
 [V3 → V3.1]
   변경: auto-tuning 제거→고정 tau=1.5, ratio 클리핑 5.0
-  장점: ❓ CIFAR-10 실험 중
-  단점: ❓ MNIST 미검증
+  장점: 없음 — CIFAR-10 FID 136 (V2의 69.78 대비 참패) ❌
+  단점: tau=1.5가 CIFAR에선 너무 높고(둔감), MNIST에선 너무 낮음(민감)
+
+[V3.1 → V4] **(최종 진화형: Direction D)**
+  변경: V2 회귀(log1p) + 상대적 결손값(Deficit = max(0, s_real - s_fake)) 도입
+  장점: MNIST와 CIFAR-10의 판별자 학습 난이도 차이를 실시간 실측(s_real)으로 상쇄 ✅
+  단점: ❓ 런팟 실험 대기 중
 ```
+
+---
+
+## V4: Deficit-VFLS (Direction D) ← **Final Strategy**
+
+**커밋**: 작업 완료 (런팟 배포 준비)  
+**핵심**: V2의 강력한 로그 분산(`log1p`) + 실측 기반 상대 임계값(`Deficit`)
+
+### 설계 배경
+- **V2의 한계**: `s_norm = s_fake / EMA(s_fake)` 구조는 MNIST처럼 분산 자체가 극도로 낮은 환경에서 분모(EMA)가 조금만 출렁여도 $T$가 과잉 반응하여 고착되는 문제 발생. (Real 정보를 전혀 안 씀)
+- **V4의 해결**: `deficit = max(0, s_real_ema - s_fake_ema)`
+  - **MNIST**: D가 강해지면 `s_fake`가 작아지지만, `s_real` 역시 작음 → `deficit ≈ 0` → $T=1.0$ 유지 (해결)
+  - **CIFAR**: `s_real`은 큰데 `s_fake`가 붕괴 → `deficit` 급증 → $T$ 기민한 상향 (해결)
+
+### 핵심 로직
+1. **Signal**: `s = log1p(Var(logits))` (Logits 스케일 통일)
+2. **Control**: `deficit = max(0, s_real_ema - s_fake_ema)`
+3. **Threshold**: `deficit > tau` (Calibration 필요)
+4. **Action**: V2 스타일의 이산적 점프(`*1.3`) 및 비대칭 감쇠 + Emergency Brake
+
+### 🎯 캘리브레이션 결과 및 임계값 확정 (Finalized)
+- **실측 기간**: 훈련 초기 5 Epoch (Step 1~2,000)
+- **신호 분포 (P90 기준)**:
+    - **MNIST**: **0.10** (안정적, 자연 로직 노이즈 수준)
+    - **CIFAR-10**: **0.46** (동적, 붕괴 징후 포착 가능 수준)
+- **최종 결정**: **$\tau = 0.20$**
+    - **논거**: MNIST의 노이즈 상한선(0.10)과 CIFAR-10의 유의미한 변곡점(0.46) 사이에 거대한 간격이 존재함을 확인. 0.20을 임계값으로 설정함으로써 데이터셋 구분 없이 **"안전한 학습(MNIST)"**과 **"민감한 제어(CIFAR)"**를 동시에 달성함.
 

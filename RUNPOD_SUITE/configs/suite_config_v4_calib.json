@@ -1,0 +1,37 @@
+{
+  "suite_name": "v4_calibration_run",
+  "data_root": "./data",
+  "outputs_root": "./outputs_v4_calib",
+  "datasets": [
+    "mnist",
+    "cifar10"
+  ],
+  "models": [
+    "dcgan_v4_fixed",
+    "sngan_v4_fixed"
+  ],
+  "seeds": [
+    42
+  ],
+  "epochs": 5,
+  "batch_size": 128,
+  "image_size": 64,
+  "num_workers": 4,
+  "label_smoothing": {
+    "enabled": false,
+    "real": 0.9,
+    "fake": 0.0
+  },
+  "wgan_gp_lambda": 10.0,
+  "wgan_n_critic": 5,
+  "vfls_tau": 10.0,
+  "vfls_t_max": 2.0,
+  "vfls_ema_decay": 0.95,
+  "vfls_k": 5,
+  "fid_n_samples": 1000,
+  "artifact_policy": {
+    "single_image": true,
+    "single_log": true,
+    "prune_run_dirs": false
+  }
+}

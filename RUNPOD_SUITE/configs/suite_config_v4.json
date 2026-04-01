@@ -1,0 +1,42 @@
+{
+  "suite_name": "v4_deficit_benchmark",
+  "data_root": "./data",
+  "outputs_root": "./outputs_v4",
+  "datasets": [
+    "mnist",
+    "cifar10"
+  ],
+  "models": [
+    "dcgan_v4_fixed",
+    "dcgan_v4_warmup",
+    "sngan_v4_fixed",
+    "sngan_v4_warmup"
+  ],
+  "seeds": [
+    42,
+    123,
+    456
+  ],
+  "epochs": 100,
+  "batch_size": 128,
+  "image_size": 64,
+  "num_workers": 4,
+  "label_smoothing": {
+    "enabled": false,
+    "real": 0.9,
+    "fake": 0.0
+  },
+  "wgan_gp_lambda": 10.0,
+  "wgan_n_critic": 5,
+  "vfls_tau": 0.2,
+  "vfls_t_max": 2.0,
+  "vfls_ema_decay": 0.95,
+  "vfls_k": 5,
+  "vfls_warmup_epochs": 5,
+  "fid_n_samples": 10000,
+  "artifact_policy": {
+    "single_image": true,
+    "single_log": true,
+    "prune_run_dirs": false
+  }
+}
