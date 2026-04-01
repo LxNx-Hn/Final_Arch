@@ -1,134 +1,98 @@
 # RUNPOD_SUITE (GAN-VFLS Benchmark)
 
-본 저장소는 RunPod GPU 환경에서 GAN 계열 모델의 안정성을 평가하기 위한 **VFLS(Variance-Feedback Logit Scaling)** 벤치마크 스위트입니다. 
+RunPod GPU 환경에서 GAN 계열 모델의 안정성을 평가하기 위한 VFLS(Variance-Feedback Logit Scaling) 벤치마크 스위트입니다.
 
 ---
 
-## 🚀 RunPod 빠른 시작 가이드 (Deployment Guide)
+## 1. RunPod 빠른 시작
 
-### 1단계: 인스턴스 생성
-1.  **GPU Select:** RTX 3090 또는 A6000 이상 추천 (VRAM 24GB 이상 권장).
-2.  **Template:** `PyTorch` 공식 템플릿 선택.
-3.  **Disk:** `Container Disk` 10GB, `Volume Disk` 40GB 이상 설정.
+### 1) 인스턴스 생성
+- GPU: RTX 3090 또는 A6000 이상 권장(VRAM 24GB+)
+- Template: PyTorch 공식 템플릿
+- Disk: Container Disk 10GB, Volume Disk 40GB+
 
-### 2단계: 코드 및 데이터 업로드 (로컬 -> RunPod)
-로컬 터미널에서 아래 명령어로 프로젝트를 업로드합니다.
+### 2) 코드 업로드(로컬 -> RunPod)
 ```bash
-# 압축 파일 전송 예시
-scp -P <PORT> RUNPOD_SUITE.zip root@<IP_ADDRESS>:/workspace/
-# 또는 rsync 추천
+# zip 전송 예시
+scp -P <PORT> RUNPOD_SUITE_20260402.zip root@<IP_ADDRESS>:/workspace/
+
+# 폴더 직접 동기화 예시
 rsync -avz -e 'ssh -p <PORT>' ./RUNPOD_SUITE root@<IP_ADDRESS>:/workspace/
 ```
 
-### 3단계: 환경 설정
-RunPod 터미널(Jupyter Lab 또는 SSH) 접속 후:
+### 3) 환경 설정
 ```bash
 cd /workspace/RUNPOD_SUITE
 pip install -r requirements.txt
 ```
 
-### 4단계: 데이터셋 다운로드
+### 4) 데이터 다운로드
 ```bash
 bash scripts/download_data.sh ./data
 ```
-- MNIST, FashionMNIST, CIFAR-10, SVHN: 자동 다운로드
-- Tiny ImageNet: 자동 wget (~237MB)
-- CelebA: Google Drive 제한으로 실패 시 수동 다운로드 안내 출력
 
-### 5단계: 백그라운드 실행 (SSH 연결이 끊겨도 유지)
-GAN 학습은 시간이 오래 걸리므로 반드시 `tmux`를 사용하세요.
+### 5) 긴 실행은 tmux 권장
 ```bash
-# 새 세션 만들기
 tmux new -s gan_train
-
-# 세션 나오기 (학습은 계속됨): Ctrl + B 누른 후 D
-# 다시 세션 들어가기: tmux attach -t gan_train
+# 분리: Ctrl+B, D
+# 재접속: tmux attach -t gan_train
 ```
 
 ---
 
-## 🔄 실험 워크플로우 (Baseline / VFLS 분리)
+## 2. 현재 config 파일 실행법 + 설명
 
-Baseline 모델은 VFLS 코드와 무관하므로 **1회만 실행 후 결과를 보관**합니다.
-VFLS 코드 수정 시에는 VFLS 모델만 재실행하면 됩니다.
+아래 표는 현재 `configs/`에 실제 존재하는 파일 기준입니다.
 
-```
-┌──────────────────────────────────┐
-│  1. Baseline 1회 실행 (결과 보관)  │
-│     bash scripts/runpod_start.sh baseline │
-└──────────────┬───────────────────┘
-               │
-               ▼
-┌──────────────────────────────────┐
-│  2. VFLS 반복 실험               │
-│     bash scripts/runpod_start.sh vfls     │
-│     (코드 수정 → 재실행 반복)      │
-└──────────────────────────────────┘
-```
+| Config 파일 | 목적 | 실행 명령 | 출력 폴더(`outputs_root`) | 예상 run 수 |
+|---|---|---|---|---:|
+| `suite_config_v4_calib.json` | (옵션) V4 캘리브레이션 스모크 테스트(짧게) | `python scripts/run_suite.py --config configs/suite_config_v4_calib.json` | `./outputs_v4_calib` | 4 |
+| `suite_config_v4.json` | (옵션) V4 단독 비교 실험(DCGAN/SNGAN, fixed/warmup) | `python scripts/run_suite.py --config configs/suite_config_v4.json` | `./outputs_v4` | 24 |
+| `suite_config_v2_v4.json` | (옵션) 현재 V2 vs V4 비교 실험 | `python scripts/run_suite.py --config configs/suite_config_v2_v4.json` | `./outputs_v2_v4` | 36 |
+| `suite_config_taugrid_v2legacy_v4_screen.json` | tau-grid 1차 스크리닝(40 epoch, seed=42, early stop) | `python scripts/run_suite.py --config configs/suite_config_taugrid_v2legacy_v4_screen.json` | `./outputs_taugrid_v2legacy_v4_screen` | 64 |
+| `suite_config_taugrid_v2legacy_v4_full.json` | tau-grid 최종 검증(100 epoch, 3 seeds, early stop) | `python scripts/run_suite.py --config configs/suite_config_taugrid_v2legacy_v4_full.json` | `./outputs_taugrid_v2legacy_v4_full` | 192 |
+| `suite_config_baseline_full.json` | (옵션/레거시) baseline full 범위 실험 | `python scripts/run_suite.py --config configs/suite_config_baseline_full.json` | `./outputs_baseline_full` | 108 |
+| `suite_config_appendix.json` | (옵션/레거시) appendix 조합 실험 | `python scripts/run_suite.py --config configs/suite_config_appendix.json` | `./outputs_appendix` | 18 |
 
-또는 원하는 config를 직접 지정:
+run 수 계산은 `datasets x models x seeds` 기준입니다.
+
+---
+
+## 3. 실행 명령 통일(run_suite)
+
+헷갈림 방지를 위해 실행은 아래 2개 명령으로 통일합니다.
+
 ```bash
-# Baseline 코어 (3 데이터셋, 1회)
-python scripts/run_suite.py --config configs/suite_config_baseline.json
-
-# Baseline 풀 (6 데이터셋, 풀 실험 시)
-python scripts/run_suite.py --config configs/suite_config_baseline_full.json
-
-# VFLS: 코어 실험 (CIFAR-10, DCGAN/SNGAN)
-python scripts/run_suite.py --config configs/suite_config_priority.json
-
-# VFLS: 중간 범위 (3 데이터셋)
-python scripts/run_suite.py --config configs/suite_config_budget20.json
-
-# VFLS: 전체 벤치마크 (6 데이터셋)
-python scripts/run_suite.py --config configs/suite_config.json
+python scripts/run_suite.py --config configs/suite_config_taugrid_v2legacy_v4_screen.json
+python scripts/run_suite.py --config configs/suite_config_taugrid_v2legacy_v4_full.json
 ```
 
----
-
-## 🛠️ 포함 모델 및 설정
-
-| 베이스 모델 | VFLS 모드 | 설명 |
-|------|------|------|
-| `dcgan` | `dcgan_fixed`, `dcgan_warmup` | 기본 구조 |
-| `sngan` | `sngan_fixed`, `sngan_warmup` | Spectral Normalization 적용 |
-| `wgan_gp` | `wgan_gp_fixed`, `wgan_gp_warmup` | Wasserstein + Gradient Penalty |
-| `diffusion_gan` | `diffusion_gan_fixed`, `diffusion_gan_warmup` | Diffusion-GAN 영감의 입력 노이즈 스케줄(단순화) |
-| `improvedteq` | (부록 전용) | Improved Techniques baseline (one-sided label smoothing + feature matching) |
-| `dyngan` | (부록 전용) | DynGAN 영감의 동적 스케일 제어 proxy |
+`runpod_start.sh`는 보조 스크립트로만 남겨두고, 메인 실행 경로는 위 `run_suite.py --config`입니다.
 
 ---
 
-## 설정 파일
+## 4. 권장 실행 순서
 
-| 파일 | 용도 | 모델 | 데이터셋 | 조합 수 |
-|------|------|------|------|------:|
-| `suite_config_baseline.json` | **Baseline 코어 (1회)** | 6 base models | mnist, fashion, cifar10 | 54 |
-| `suite_config_baseline_full.json` | **Baseline 풀 (1회)** | 6 base models | 6개 전체 | 108 |
-| `suite_config_priority.json` | **코어 VFLS 검증** | dcgan/sngan `_fixed`, `_warmup` | cifar10 | 12 |
-| `suite_config_budget20.json` | **중간 VFLS 검증** | 4종 × `_fixed`, `_warmup` | mnist, fashion_mnist, cifar10 | 72 |
-| `suite_config.json` | **전체 VFLS 벤치마크** | 4종 × `_fixed`, `_warmup` | 6개 전체 | 144 |
+1. 조합 필터링: `suite_config_taugrid_v2legacy_v4_screen.json`
+2. 최종 확정: `suite_config_taugrid_v2legacy_v4_full.json`
 
-> **핵심**: Baseline은 시드 고정이므로 1회만 돌리면 됩니다. VFLS 코드 수정 시 baseline은 재실행 불필요.
+운영 비용을 줄이려면 screen 결과로 실패 조합을 먼저 제거한 뒤 full을 돌리는 흐름이 유리합니다.
 
 ---
 
-## 평가 지표
+## 5. 핵심 설정 포인트
 
-| 지표 | 의미 | 방향 |
-|------|------|------|
-| FID | Fréchet Inception Distance | 낮을수록 좋음 |
-| IS | Inception Score | 높을수록 좋음 |
-| KID | Kernel Inception Distance | 낮을수록 좋음 |
-| Pixel Precision/Recall | 픽셀 공간 k-NN 기반 품질/커버리지 | 높을수록 좋음 |
-| Diversity L2 | 생성 이미지 간 L2 다양성 | 높을수록 좋음 |
+- `early_stop`(tau-grid config): 붕괴 패턴 감지 시 epoch 중간 종료
+- `fid_n_samples`: screen(3000), full(10000)처럼 단계별 샘플 수를 다르게 운용
+- `artifact_policy.prune_run_dirs`: screen에서는 true로 용량 절약, full에서는 false로 로그 보존
+- `vfls_warmup_epochs`: warmup 모드에서 VFLS 적용 지연
 
 ---
 
-## 출력 구조
+## 6. 출력 구조
 
 ```text
-outputs/
+outputs_xxx/
 ├── manifest.json
 ├── final_log.json
 ├── final_montage.png
@@ -139,78 +103,26 @@ outputs/
 
 ---
 
-## 주요 파라미터
+## 7. 결과 회수/압축
 
-```jsonc
-{
-  "epochs": 100,
-  "batch_size": 128,
-  "image_size": 64,
-  "seeds": [42, 123, 456],
-
-  "wgan_gp_lambda": 10.0,
-  "wgan_n_critic": 5,
-
-  "label_smoothing": {
-    "enabled": false,
-    "real": 0.9,
-    "fake": 0.0
-  },
-
-  "vfls_tau": 0.8,
-  "vfls_k": 5,
-  "vfls_cooldown": 20,
-  "vfls_scale_down_factor": 0.995,
-  "vfls_scale_up_factor": 1.3,
-  "vfls_warmup_epochs": 5,
-  "vfls_baseline_steps": 50,
-
-  "diffusion_noise_start": 0.2,
-  "diffusion_noise_end": 0.0,
-
-  "fid_n_samples": 10000
-}
+### 압축(전체)
+```bash
+bash scripts/package_results.sh outputs_taugrid_v2legacy_v4_full
 ```
 
-VFLS 키 설명:
-
-- `vfls_tau`: RS-VFLS에서 auto-tuning 시 초기값 (초기 50 step의 P75로 자동 설정)
-- `vfls_k`, `vfls_cooldown`: 레거시 파라미터 (RS-VFLS에서는 미사용)
-- `vfls_scale_down_factor`, `vfls_scale_up_factor`: 레거시 파라미터 (RS-VFLS에서는 미사용)
-- `vfls_warmup_epochs`: warmup 모드에서 VFLS 활성화 지연 구간
-- `vfls_baseline_steps`: 초기 ratio 분포 수집 step 수 (tau auto-tuning용)
-- `label_smoothing`: 메인 3-arm 비교에서는 비활성화하여 VFLS 효과를 분리함
-
----
-
-## 단일 실행 예시
-
+### 압축(경량: fid_samples 제외)
 ```bash
-python trainers/train_gan_family.py \
-  --config configs/suite_config_budget20.json \
-  --dataset mnist \
-  --model dcgan_fixed \
-  --seed 42 \
-  --out_dir ./outputs/runs/dcgan_fixed__mnist__seed42
+bash scripts/package_results.sh outputs_taugrid_v2legacy_v4_full --light
+```
+
+### 다운로드(로컬)
+```bash
+scp -P <PORT> root@<IP_ADDRESS>:/workspace/RUNPOD_SUITE/<ARCHIVE_NAME>.zip ./
 ```
 
 ---
 
-## 📊 결과 회수 및 관리
-
-### 결과물 압축 (RunPod에서)
-```bash
-zip -r outputs.zip /workspace/RUNPOD_SUITE/outputs
-```
-
-### 로컬로 다운로드 (로컬 터미널에서)
-```bash
-scp -P <PORT> root@<IP_ADDRESS>:/workspace/outputs.zip ./
-```
-
----
-
-## 🧹 의존성
+## 8. 의존성
 
 - Python 3.8+
 - PyTorch
@@ -222,16 +134,19 @@ scp -P <PORT> root@<IP_ADDRESS>:/workspace/outputs.zip ./
 
 ---
 
-## 샘플 정리 명령
+## 9. 정리 명령 참고
 
-실험 로그를 유지하고 FID 샘플(`fid_samples`)만 정리하려면 아래 명령을 사용합니다.
-
+### FID 샘플만 삭제(로그/결과 요약은 유지)
 ```bash
 find /workspace/RUNPOD_SUITE -type d -name fid_samples -prune -exec rm -rf {} +
 ```
 
-폴더는 유지하고 샘플 파일만 삭제하려면:
-
+### fid_samples 폴더는 유지하고 내부 파일만 삭제
 ```bash
 find /workspace/RUNPOD_SUITE -type f -path '*/fid_samples/*' -delete
+```
+
+### 현재 디렉토리 전체 삭제(주의)
+```bash
+find . -mindepth 1 -delete
 ```

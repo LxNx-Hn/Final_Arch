@@ -1,23 +1,19 @@
 """
-train_gan_family.py ??GAN family benchmark trainer (paper-inspired).
+train_gan_family.py - GAN benchmark trainer (DCGAN/SNGAN only policy).
 
-Base models:
-    - dcgan         : Radford et al. 2015 (DCGAN)
-    - wgan_gp       : Gulrajani et al. 2017 (WGAN with Gradient Penalty)
-    - sngan         : Miyato et al. 2018 (Spectral Normalization GAN)
-    - diffusion_gan : Diffusion-GAN-inspired input-noise schedule (simplified)
-    - dyngan        : DynGAN-inspired dynamic-temperature proxy (no clustering module)
-    - improvedteq   : Improved Techniques subset (Feature Matching + One-sided Label Smoothing)
+Comparison policy:
+        - dcgan : Radford et al. 2015 (DCGAN)
+        - sngan : Miyato et al. 2018 (Spectral Normalization GAN)
 
-Note:
-    Some baselines are simplified proxies and do not reimplement every component
-    from the original papers. Main claims should be interpreted accordingly.
-
-vfls plug-in variants (append _fixed or _warmup to any compatible base model):
-    - dcgan_fixed, dcgan_warmup
-  - sngan_fixed, sngan_warmup
-  - wgan_gp_fixed, wgan_gp_warmup
-  - diffusion_gan_fixed, diffusion_gan_warmup
+Notes:
+        - Non-DC/SN families are not supported in this trainer.
+        - vfls variants support both V2 and V4 controllers via model names:
+            dcgan_v2_fixed, dcgan_v2_warmup,
+            sngan_v2_fixed, sngan_v2_warmup,
+            dcgan_v2legacy_fixed, dcgan_v2legacy_warmup,
+            sngan_v2legacy_fixed, sngan_v2legacy_warmup,
+            dcgan_v4_fixed, dcgan_v4_warmup,
+            sngan_v4_fixed, sngan_v4_warmup.
 """
 
 import argparse
@@ -30,6 +26,7 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import torchvision
 import torchvision.transforms as T
 from PIL import Image
@@ -80,20 +77,11 @@ def load_config(path):
 vfls_COMPATIBLE_BASES = {
     "dcgan",
     "sngan",
-    "wgan_gp",
-    "diffusion_gan",
-    # Experimental combo support (for appendix / exploratory tests)
-    "improvedteq",
-    "dyngan",
 }
 
 BASE_MODELS = {
     "dcgan",
     "sngan",
-    "wgan_gp",
-    "diffusion_gan",
-    "improvedteq",
-    "dyngan",
 }
 
 
@@ -101,13 +89,13 @@ def parse_model_name(name):
     """Parse model name into (base_model, vfls_mode, overrides).
 
     Examples:
-        'dcgan'                ??('dcgan', None, {})
-        'sngan_fixed'          ??('sngan', 'fixed', {})
-        'wgan_gp_warmup'       ??('wgan_gp', 'warmup', {})
-        'dcgan_fixed_tau0.5'   ??('dcgan', 'fixed', {'vfls_tau': 0.5})
-        'diffusion_gan_fixed'  ??('diffusion_gan', 'fixed', {})
-        'improvedteq_fixed'    ??('improvedteq', 'fixed', {})
-        'dyngan_warmup'        ??('dyngan', 'warmup', {})
+        'dcgan'                -> ('dcgan', None, {})
+        'sngan_fixed'          -> ('sngan', 'fixed', {})
+        'dcgan_v2_fixed'       -> ('dcgan', 'v2_fixed', {})
+        'sngan_v2_fixed'       -> ('sngan', 'v2_fixed', {})
+        'dcgan_v2legacy_fixed' -> ('dcgan', 'v2legacy_fixed', {})
+        'dcgan_v4_warmup'      -> ('dcgan', 'v4_warmup', {})
+        'dcgan_fixed_tau0.5'   -> ('dcgan', 'fixed', {'vfls_tau': 0.5})
     """
     # Check for vfls suffix
     for suffix in ('_warmup', '_fixed'):
@@ -115,11 +103,17 @@ def parse_model_name(name):
             base, tail = name.split(suffix, 1)
             mode = suffix[1:]
 
-            # Handle V4 variant
+            # Handle explicit controller version suffix in base name.
             raw_base = base
             final_mode = mode
-            if "_v4" in base:
-                raw_base = base.replace("_v4", "")
+            if raw_base.endswith("_v2legacy"):
+                raw_base = raw_base[:-9]
+                final_mode = "v2legacy_" + mode
+            elif raw_base.endswith("_v2"):
+                raw_base = raw_base[:-3]
+                final_mode = "v2_" + mode
+            elif raw_base.endswith("_v4"):
+                raw_base = raw_base[:-3]
                 final_mode = "v4_" + mode
 
             # Valid forms: <base><suffix> or <base><suffix>_<modifiers>
@@ -289,103 +283,6 @@ class Discriminator(nn.Module):
         return self.net(x).view(-1)
 
 
-class DiscriminatorWGAN(nn.Module):
-    """WGAN-GP discriminator: NO BatchNorm per paper (Gulrajani 2017).
-    Uses LayerNorm instead for normalization."""
-
-    def __init__(self, ndf=64, nc=3, image_size=64):
-        super().__init__()
-        # Compute spatial sizes through the network
-        s = image_size  # 64
-        self.conv1 = nn.Conv2d(nc, ndf, 4, 2, 1, bias=True)
-        s = s // 2       # 32
-        self.ln1 = nn.LayerNorm([ndf, s, s])
-
-        self.conv2 = nn.Conv2d(ndf, ndf * 2, 4, 2, 1, bias=True)
-        s = s // 2       # 16
-        self.ln2 = nn.LayerNorm([ndf * 2, s, s])
-
-        self.conv3 = nn.Conv2d(ndf * 2, ndf * 4, 4, 2, 1, bias=True)
-        s = s // 2       # 8
-        self.ln3 = nn.LayerNorm([ndf * 4, s, s])
-
-        self.conv4 = nn.Conv2d(ndf * 4, ndf * 8, 4, 2, 1, bias=True)
-        s = s // 2       # 4
-        self.ln4 = nn.LayerNorm([ndf * 8, s, s])
-
-        self.conv5 = nn.Conv2d(ndf * 8, 1, 4, 1, 0, bias=True)
-
-        self.lrelu = nn.LeakyReLU(0.2, inplace=True)
-
-    def forward(self, x):
-        h = self.lrelu(self.ln1(self.conv1(x)))
-        h = self.lrelu(self.ln2(self.conv2(h)))
-        h = self.lrelu(self.ln3(self.conv3(h)))
-        h = self.lrelu(self.ln4(self.conv4(h)))
-        return self.conv5(h).view(-1)
-
-
-class DiscriminatorWithFeatures(nn.Module):
-    """Discriminator that exposes intermediate features for feature matching
-    (Salimans et al. 2016 ??Improved Techniques)."""
-
-    def __init__(self, ndf=64, nc=3):
-        super().__init__()
-        self.block1 = nn.Sequential(
-            nn.Conv2d(nc, ndf, 4, 2, 1, bias=False),
-            nn.LeakyReLU(0.2, inplace=True),
-        )
-        self.block2 = nn.Sequential(
-            nn.Conv2d(ndf, ndf * 2, 4, 2, 1, bias=False),
-            nn.BatchNorm2d(ndf * 2),
-            nn.LeakyReLU(0.2, inplace=True),
-        )
-        self.block3 = nn.Sequential(
-            nn.Conv2d(ndf * 2, ndf * 4, 4, 2, 1, bias=False),
-            nn.BatchNorm2d(ndf * 4),
-            nn.LeakyReLU(0.2, inplace=True),
-        )
-        self.block4 = nn.Sequential(
-            nn.Conv2d(ndf * 4, ndf * 8, 4, 2, 1, bias=False),
-            nn.BatchNorm2d(ndf * 8),
-            nn.LeakyReLU(0.2, inplace=True),
-        )
-        self.head = nn.Conv2d(ndf * 8, 1, 4, 1, 0, bias=False)
-
-    def forward(self, x):
-        return self.head(self.get_features(x)).view(-1)
-
-    def get_features(self, x):
-        """Return intermediate features from block4 (before final conv)."""
-        h = self.block1(x)
-        h = self.block2(h)
-        h = self.block3(h)
-        h = self.block4(h)
-        return h
-
-
-# ---------------------------------------------------------------------------
-# Gradient Penalty (WGAN-GP)
-# ---------------------------------------------------------------------------
-
-def gradient_penalty(D, real, fake, device):
-    b = real.size(0)
-    alpha = torch.rand(b, 1, 1, 1, device=device)
-    inter = (alpha * real + (1 - alpha) * fake).requires_grad_(True)
-    logits = D(inter)
-    grad = torch.autograd.grad(
-        outputs=logits,
-        inputs=inter,
-        grad_outputs=torch.ones_like(logits),
-        create_graph=True,
-        retain_graph=True,
-        only_inputs=True,
-    )[0]
-    grad = grad.view(b, -1)
-    gp = ((grad.norm(2, dim=1) - 1) ** 2).mean()
-    return gp
-
-
 # ---------------------------------------------------------------------------
 # VFLS Controller (Deficit-VFLS: variance-feedback logit scaling)
 # ---------------------------------------------------------------------------
@@ -468,57 +365,153 @@ class VFLSController:
         return logits / self.T
 
 
-# ---------------------------------------------------------------------------
-# DynGAN Controller (distinct from VFLS ??more aggressive, mode-collapse focused)
-# Per DynGAN (IEEE TPAMI 2024): detects collapsed samples via
-# discriminator output thresholding ??triggers strong scale-up
-# ---------------------------------------------------------------------------
+class VFLSV2Controller:
+    """
+    Legacy V2 controller used in the best historical DCGAN/CIFAR result.
 
-class DynGANController:
-    """Dynamic temperature controller inspired by DynGAN framework.
-    Uses discriminator output statistics to detect mode collapse indicators
-    and applies aggressive scale-up when detected."""
+    Signal:
+        s = log1p(Var(logits_fake))
+        s_norm = clip(s / EMA(s), 0, signal_clip)
+
+    Update:
+        if s_norm < tau for k steps: T <- min(T * scale_up_factor, T_max)
+        else: T <- max(T * scale_down_factor, 1.0)
+
+    Generator loss:
+        L = T * BCEWithLogits(logits / T, 1)
+        (compensated scaling, as documented for V2)
+    """
 
     def __init__(
         self,
-        collapse_threshold=0.7,  # threshold for collapse detection
-        T_init=1.0, T_min=1.0, T_max=3.0,
-        scale_down_factor=0.99,   # faster down-scaling than VFLS
-        scale_up_factor=1.5,      # stronger up-scaling than VFLS
-        window_size=10,
+        tau=0.8,
+        T_max=2.0,
+        ema_decay=0.95,
+        k=5,
+        scale_up_factor=1.3,
+        scale_down_factor=0.995,
+        signal_clip=3.0,
     ):
-        self.collapse_threshold = collapse_threshold
-        self.T = T_init
-        self.T_min = T_min
+        self.tau = tau
+        self.T = 1.0
         self.T_max = T_max
-        self.scale_down_factor = scale_down_factor
+        self.ema_decay = ema_decay
+        self.k = k
         self.scale_up_factor = scale_up_factor
-        self.window_size = window_size
-        self._d_fake_history = []
+        self.scale_down_factor = scale_down_factor
+        self.signal_clip = signal_clip
 
-    def step(self, d_fake_logits):
+        self._s_ema = None
+        self._low_var_count = 0
+        self._last_s = 0.0
+        self._last_s_norm = 1.0
+
+    def step(self, logits_fake, logits_real=None, d_loss=None):
+        del logits_real, d_loss
         with torch.no_grad():
-            # Compute the fraction of fake samples fooling discriminator
-            probs = torch.sigmoid(d_fake_logits)
-            diversity = float(probs.std().item())
-            mean_conf = float(probs.mean().item())
+            s_raw = float(logits_fake.var(unbiased=False).item())
+            s = math.log1p(max(s_raw, 0.0))
 
-        self._d_fake_history.append(diversity)
-        if len(self._d_fake_history) > self.window_size:
-            self._d_fake_history.pop(0)
+        if self._s_ema is None:
+            self._s_ema = s
+        self._s_ema = self.ema_decay * self._s_ema + (1.0 - self.ema_decay) * s
 
-        recent_div = np.mean(self._d_fake_history)
+        s_norm = s / (self._s_ema + 1e-8)
+        s_norm = max(0.0, min(self.signal_clip, s_norm))
 
-        # Low diversity in discriminator outputs ??possible mode collapse
-        if recent_div < self.collapse_threshold * 0.1:
-            self.T = min(self.T * self.scale_up_factor, self.T_max)
+        if s_norm < self.tau:
+            self._low_var_count += 1
         else:
-            self.T = max(self.T * self.scale_down_factor, self.T_min)
+            self._low_var_count = 0
 
-        return self.T
+        if self._low_var_count >= self.k:
+            self.T = min(self.T * self.scale_up_factor, self.T_max)
+            self._low_var_count = 0
+        else:
+            self.T = max(self.T * self.scale_down_factor, 1.0)
+
+        self._last_s = s
+        self._last_s_norm = s_norm
+        return self.T, s_norm, self._s_ema
 
     def scale(self, logits):
         return logits / self.T
+
+    def generator_loss(self, logits, target):
+        return self.T * F.binary_cross_entropy_with_logits(logits / self.T, target)
+
+
+class VFLSV2LegacyController:
+    """
+    fc13599-style V2 controller kept for strict historical comparison.
+
+    Differences vs current V2 mode:
+        - reheating is cooldown-gated
+        - every non-reheat step applies scale-down
+    """
+
+    def __init__(
+        self,
+        tau=0.8,
+        T_max=2.0,
+        ema_decay=0.95,
+        k=5,
+        cooldown=20,
+        scale_up_factor=1.3,
+        scale_down_factor=0.995,
+        signal_clip=3.0,
+    ):
+        self.tau = tau
+        self.T = 1.0
+        self.T_max = T_max
+        self.ema_decay = ema_decay
+        self.k = k
+        self.cooldown = cooldown
+        self.scale_up_factor = scale_up_factor
+        self.scale_down_factor = scale_down_factor
+        self.signal_clip = signal_clip
+
+        self._s_ema = None
+        self._low_var_count = 0
+        self._steps_since_scale_up = cooldown
+        self._last_s = 0.0
+        self._last_s_norm = 1.0
+
+    def step(self, logits_fake, logits_real=None, d_loss=None):
+        del logits_real, d_loss
+        with torch.no_grad():
+            s_raw = float(logits_fake.var(unbiased=False).item())
+            s = math.log1p(max(s_raw, 0.0))
+
+        if self._s_ema is None:
+            self._s_ema = s if s > 0 else 1.0
+        self._s_ema = self.ema_decay * self._s_ema + (1.0 - self.ema_decay) * s
+
+        s_norm = s / (self._s_ema + 1e-8)
+        s_norm = max(0.0, min(self.signal_clip, s_norm))
+
+        if s_norm < self.tau:
+            self._low_var_count += 1
+        else:
+            self._low_var_count = 0
+
+        if self._low_var_count >= self.k and self._steps_since_scale_up >= self.cooldown:
+            self.T = min(self.T * self.scale_up_factor, self.T_max)
+            self._low_var_count = 0
+            self._steps_since_scale_up = 0
+        else:
+            self.T = max(self.T * self.scale_down_factor, 1.0)
+            self._steps_since_scale_up += 1
+
+        self._last_s = s
+        self._last_s_norm = s_norm
+        return self.T, s_norm, self._s_ema
+
+    def scale(self, logits):
+        return logits / self.T
+
+    def generator_loss(self, logits, target):
+        return self.T * F.binary_cross_entropy_with_logits(logits / self.T, target)
 
 
 # ---------------------------------------------------------------------------
@@ -779,29 +772,19 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
     # ---- Parse model name into base architecture + VFLS mode ----
     base_model, vfls_mode, name_overrides = parse_model_name(model_name)
 
-    # ---- Build model-specific architecture (based on base_model) ----
+    # ---- Build model architecture (dcgan/sngan only) ----
     G = Generator(nz=zdim).to(device)
     G.apply(_weights_init)
 
-    if base_model == "wgan_gp":
-        D = DiscriminatorWGAN(image_size=image_size).to(device)
-    elif base_model == "sngan":
+    if base_model == "sngan":
         D = Discriminator(use_sn=True).to(device)
-    elif base_model == "improvedteq":
-        D = DiscriminatorWithFeatures().to(device)
-        D.apply(_weights_init)
     else:
         D = Discriminator(use_sn=False).to(device)
-        D.apply(_weights_init)
+    D.apply(_weights_init)
 
-    # ---- Model-specific optimizer setup (based on base_model) ----
-    if base_model == "wgan_gp":
-        # Paper: lr=1e-4, β1=0.0, β2=0.9
-        opt_G = torch.optim.Adam(G.parameters(), lr=1e-4, betas=(0.0, 0.9))
-        opt_D = torch.optim.Adam(D.parameters(), lr=1e-4, betas=(0.0, 0.9))
-    else:
-        opt_G = torch.optim.Adam(G.parameters(), lr=2e-4, betas=(0.5, 0.999))
-        opt_D = torch.optim.Adam(D.parameters(), lr=2e-4, betas=(0.5, 0.999))
+    # Default Adam setup for dcgan/sngan comparison.
+    opt_G = torch.optim.Adam(G.parameters(), lr=2e-4, betas=(0.5, 0.999))
+    opt_D = torch.optim.Adam(D.parameters(), lr=2e-4, betas=(0.5, 0.999))
 
     bce = nn.BCEWithLogitsLoss()
 
@@ -809,58 +792,81 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
     ls = cfg["label_smoothing"]
     ls_enabled = ls.get("enabled", False)
 
-    # Label smoothing policy:
-    # - improvedteq baseline keeps one-sided smoothing (real=0.9, fake=0.0)
-    # - other baselines and VFLS arms use hard labels to isolate VFLS effect
-    # - WGAN-GP family has no BCE target labels in critic objective
-    if base_model == "improvedteq":
-        # Salimans 2016: one-sided smoothing, fake stays 0.0
-        real_lbl = 0.9
-        fake_lbl = 0.0
-    else:
-        # Baselines and VFLS arms
-        real_lbl = 1.0
-        fake_lbl = 0.0
+    # Policy: official comparison uses hard labels for dcgan/sngan.
+    real_lbl = 1.0
+    fake_lbl = 0.0
 
-    if ls_enabled and base_model != "improvedteq":
+    if ls_enabled:
         print(
-            "[policy] label_smoothing is reserved for improvedteq baseline; "
-            "ignored for this run to keep VFLS attribution clean."
+            "[policy] label_smoothing is ignored in dcgan/sngan-only benchmark "
+            "to keep VFLS attribution clean."
         )
 
     # ---- Temperature controllers ----
     vfls_active = None
-    dyngan_ctl = None
+    v2legacy_force_n_critic = None
 
     # Robust param extraction: check both root and nested
     v_params = cfg.get("__temp_vfls_params__", cfg)
+    if name_overrides:
+        v_params = {**v_params, **name_overrides}
+
+    # Mode-aware aliasing so model suffix overrides (tau/up/down) apply to
+    # V2/V2legacy families as well.
+    if vfls_mode and "vfls_tau" in name_overrides:
+        if vfls_mode.startswith("v2legacy_"):
+            v_params["v2legacy_tau"] = name_overrides["vfls_tau"]
+        elif vfls_mode.startswith("v2_"):
+            v_params["v2_tau"] = name_overrides["vfls_tau"]
+
+    if vfls_mode and "vfls_scale_up_factor" in name_overrides:
+        if vfls_mode.startswith("v2legacy_"):
+            v_params["v2legacy_scale_up_factor"] = name_overrides["vfls_scale_up_factor"]
+        elif vfls_mode.startswith("v2_"):
+            v_params["v2_scale_up_factor"] = name_overrides["vfls_scale_up_factor"]
+
+    if vfls_mode and "vfls_scale_down_factor" in name_overrides:
+        if vfls_mode.startswith("v2legacy_"):
+            v_params["v2legacy_scale_down_factor"] = name_overrides["vfls_scale_down_factor"]
+        elif vfls_mode.startswith("v2_"):
+            v_params["v2_scale_down_factor"] = name_overrides["vfls_scale_down_factor"]
     
     if vfls_mode:
-        vfls_active = VFLSController(
-            tau=v_params.get("vfls_tau", 0.2),
-            T_max=v_params.get("vfls_t_max", 2.0),
-            ema_decay=v_params.get("vfls_ema_decay", 0.95),
-            k=v_params.get("vfls_k", 5)
-        )
-
-    if base_model == "dyngan":
-        dyngan_ctl = DynGANController(
-            collapse_threshold=0.7,
-            T_init=cfg.get("dyngan_init_temperature", 1.0),
-            T_min=1.0, T_max=3.0,
-            scale_down_factor=0.99,
-            scale_up_factor=1.5,
-        )
-
-    if vfls_mode is not None and base_model in {"improvedteq", "dyngan"}:
-        print(
-            f"[policy] running experimental combo: {base_model}+VFLS({vfls_mode}). "
-            "Treat results as exploratory/appendix analysis."
-        )
+        if vfls_mode.startswith("v2legacy_"):
+            vfls_active = VFLSV2LegacyController(
+                tau=v_params.get("v2legacy_tau", v_params.get("v2_tau", v_params.get("vfls_tau", 0.8))),
+                T_max=v_params.get("v2legacy_t_max", v_params.get("v2_t_max", v_params.get("vfls_t_max", 2.0))),
+                ema_decay=v_params.get("v2legacy_ema_decay", v_params.get("v2_ema_decay", v_params.get("vfls_ema_decay", 0.95))),
+                k=v_params.get("v2legacy_k", v_params.get("v2_k", v_params.get("vfls_k", 5))),
+                cooldown=v_params.get("v2legacy_cooldown", v_params.get("vfls_cooldown", 20)),
+                scale_up_factor=v_params.get("v2legacy_scale_up_factor", v_params.get("v2_scale_up_factor", 1.3)),
+                scale_down_factor=v_params.get("v2legacy_scale_down_factor", v_params.get("v2_scale_down_factor", 0.995)),
+                signal_clip=v_params.get("v2legacy_signal_clip", v_params.get("v2_signal_clip", 3.0)),
+            )
+            v2legacy_force_n_critic = v_params.get("v2legacy_n_critic", cfg.get("wgan_n_critic", None))
+        elif vfls_mode.startswith("v2_"):
+            vfls_active = VFLSV2Controller(
+                tau=v_params.get("v2_tau", v_params.get("vfls_tau", 0.8)),
+                T_max=v_params.get("v2_t_max", v_params.get("vfls_t_max", 2.0)),
+                ema_decay=v_params.get("v2_ema_decay", v_params.get("vfls_ema_decay", 0.95)),
+                k=v_params.get("v2_k", v_params.get("vfls_k", 5)),
+                scale_up_factor=v_params.get("v2_scale_up_factor", 1.3),
+                scale_down_factor=v_params.get("v2_scale_down_factor", 0.995),
+                signal_clip=v_params.get("v2_signal_clip", 3.0),
+            )
+        else:
+            vfls_active = VFLSController(
+                tau=v_params.get("vfls_tau", 0.2),
+                T_max=v_params.get("vfls_t_max", 2.0),
+                ema_decay=v_params.get("vfls_ema_decay", 0.95),
+                k=v_params.get("vfls_k", 5),
+                emergency_ratio=v_params.get("vfls_emergency_ratio", 0.3),
+            )
 
     warmup_epochs = cfg.get("vfls_warmup_epochs", 5)
-    n_critic = cfg.get("wgan_n_critic", 5)  # WGAN-GP paper: 5
-    gp_lambda = cfg.get("wgan_gp_lambda", 10.0)
+    n_critic = int(cfg.get("n_critic", 1))
+    if v2legacy_force_n_critic is not None:
+        n_critic = int(v2legacy_force_n_critic)
 
     fixed_z = torch.randn(64, zdim, 1, 1, device=device)
 
@@ -868,117 +874,51 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
     d_last = 0.0
     training_steps = []
     global_step = 0
+    trained_epochs = 0
+
+    early_cfg = cfg.get("early_stop", {})
+    early_stop_enabled = bool(early_cfg.get("enabled", False))
+    early_stop_min_epoch = int(early_cfg.get("min_epoch", 8))
+    early_stop_check_after_warmup = bool(early_cfg.get("check_after_warmup", True))
+    early_stop_min_epoch_steps = int(early_cfg.get("min_epoch_steps", 100))
+    early_stop_d_zero_threshold = float(early_cfg.get("d_loss_zero_threshold", 0.01))
+    early_stop_d_low_threshold = float(early_cfg.get("d_loss_low_threshold", 0.03))
+    early_stop_t_high_threshold = float(early_cfg.get("t_high_threshold", 1.95))
+    early_stop_zero_d_ratio_stop = float(early_cfg.get("zero_d_ratio_stop", 0.6))
+    early_stop_low_d_ratio_stop = float(early_cfg.get("low_d_ratio_stop", 0.85))
+    early_stop_high_t_ratio_stop = float(early_cfg.get("high_t_ratio_stop", 0.85))
+
+    early_stop_triggered = False
+    early_stop_reason = None
+    early_stop_epoch = None
+    early_stop_global_step = None
+    early_stop_epoch_stats = []
 
     print(f"[train] model={model_name} dataset={dataset_name} "
           f"seed={seed} epochs={cfg['epochs']} device={device}")
 
     # ---- Training Loop ----
     for epoch in range(cfg["epochs"]):
-        # Diffusion GAN: linearly decay noise sigma
-        sigma_start = cfg.get("diffusion_noise_start", 0.2)
-        sigma_end = cfg.get("diffusion_noise_end", 0.0)
-        frac = epoch / max(1, cfg["epochs"] - 1)
-        sigma = sigma_start + (sigma_end - sigma_start) * frac
-
         # VFLS activation: fixed = always on, warmup = on after warmup_epochs
         vfls_active_now = None
-        if vfls_mode in ["fixed", "v4_fixed"]:
+        if vfls_mode in ["fixed", "v2_fixed", "v2legacy_fixed", "v4_fixed"]:
             vfls_active_now = vfls_active
-        elif vfls_mode in ["warmup", "v4_warmup"] and epoch >= warmup_epochs:
+        elif vfls_mode in ["warmup", "v2_warmup", "v2legacy_warmup", "v4_warmup"] and epoch >= warmup_epochs:
             vfls_active_now = vfls_active
+
+        epoch_total_steps = 0
+        epoch_d_zero_steps = 0
+        epoch_d_low_steps = 0
+        epoch_t_high_steps = 0
 
         for step_i, (real, _) in enumerate(loader):
             real = real.to(device)
             bs = real.size(0)
 
-            # === WGAN-GP specific training ===
-            if base_model == "wgan_gp":
-                # D step
-                last_real_logits = None
-                for _ in range(n_critic):
-                    opt_D.zero_grad()
-                    z = torch.randn(bs, zdim, 1, 1, device=device)
-                    fake = G(z).detach()
-                    d_real = D(real)
-                    d_fake = D(fake)
-                    gp = gradient_penalty(D, real, fake, device)
-                    d_loss = -torch.mean(d_real) + torch.mean(d_fake) + gp_lambda * gp
-                    d_loss.backward()
-                    opt_D.step()
+            last_real_logits = None
 
-                    # Capture the LAST D-step's logits/stats for G-step
-                    with torch.no_grad():
-                        last_real_logits = d_real.detach()
-
-                # G step
-                opt_G.zero_grad()
-                z = torch.randn(bs, zdim, 1, 1, device=device)
-                fake = G(z)
-                d_fake_g = D(fake)
-
-                if vfls_active_now is not None:
-                    T, s_t, r_ema = vfls_active_now.step(
-                        d_fake_g.detach(),
-                        last_real_logits,
-                        d_loss=float(d_loss.item())
-                    )
-
-                    logits_scaled = vfls_active_now.scale(d_fake_g)
-                    g_loss = -torch.mean(logits_scaled)
-                else:
-                    g_loss = -torch.mean(d_fake_g)
-                g_loss.backward()
-                opt_G.step()
-
-            # === Diffusion GAN ===
-            elif base_model == "diffusion_gan":
-                # D step
-                last_real_logits = None
-                last_real_var_sig = 0.0
-                for _ in range(n_critic):
-                    opt_D.zero_grad()
-                    z = torch.randn(bs, zdim, 1, 1, device=device)
-                    fake = G(z).detach()
-                    real_noise = real + torch.randn_like(real) * sigma
-                    fake_noise = fake + torch.randn_like(fake) * sigma
-                    d_real = D(real_noise)
-                    d_fake = D(fake_noise)
-                    y_real = torch.full((bs,), real_lbl, device=device)
-                    y_fake = torch.full((bs,), fake_lbl, device=device)
-                    d_loss = bce(d_real, y_real) + bce(d_fake, y_fake)
-                    d_loss.backward()
-                    opt_D.step()
-
-                    # Capture LAST D-step's logits/stats for G-step
-                    with torch.no_grad():
-                        last_real_logits = d_real.detach()
-
-                # G step
-                opt_G.zero_grad()
-                z = torch.randn(bs, zdim, 1, 1, device=device)
-                fake = G(z)
-                fake_noise = fake + torch.randn_like(fake) * sigma
-                d_fake_g = D(fake_noise)
-
-                if vfls_active_now is not None:
-                    T, s_t, r_ema = vfls_active_now.step(
-                        d_fake_g.detach(),
-                        last_real_logits,
-                        d_loss=float(d_loss.item())
-                    )
-
-                    logits_scaled = vfls_active_now.scale(d_fake_g)
-                    g_logits = logits_scaled
-                else:
-                    g_logits = d_fake_g
-                g_loss = bce(g_logits,
-                             torch.full((bs,), 1.0, device=device))
-                g_loss.backward()
-                opt_G.step()
-
-            # === Improved Techniques (Feature Matching) ===
-            elif base_model == "improvedteq":
-                # D step (standard BCE)
+            # D step
+            for _ in range(n_critic):
                 opt_D.zero_grad()
                 z = torch.randn(bs, zdim, 1, 1, device=device)
                 fake = G(z).detach()
@@ -990,147 +930,63 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 d_loss.backward()
                 opt_D.step()
 
-                # Keep track of Real variance for RS-VFLS
+                # Use the last D-step real logits for VFLS controller input.
                 with torch.no_grad():
-                    last_real_var_sig = float(torch.sigmoid(d_real).var().item())
+                    last_real_logits = d_real.detach()
 
-                # G step: Feature matching loss (Salimans 2016)
-                opt_G.zero_grad()
-                z = torch.randn(bs, zdim, 1, 1, device=device)
-                fake = G(z)
-                feat_real = D.get_features(real).detach()
-                feat_fake = D.get_features(fake)
-                # L2 distance between mean feature activations
-                feat_loss = ((feat_real.mean(0) - feat_fake.mean(0)) ** 2).sum()
+            # G step
+            opt_G.zero_grad()
+            z = torch.randn(bs, zdim, 1, 1, device=device)
+            fake = G(z)
+            d_fake_g = D(fake)
 
-                if vfls_active is not None:
-                    # Experimental combo: feature matching + VFLS-scaled BCE auxiliary term
-                    d_fake_g = D(fake)
-                    T, s_t, r_ema = vfls_active.step(
-                        d_fake_g.detach(),
-                        last_real_logits,
-                        d_loss=float(d_loss.item())
-                    )
-                    g_logits = vfls_active.scale(d_fake_g)
-                    aux_w = cfg.get("improvedteq_vfls_aux_weight", 0.5)
-                    adv_aux = bce(g_logits, torch.full((bs,), 1.0, device=device))
-                    g_loss = feat_loss + aux_w * adv_aux
+            if vfls_active_now is not None:
+                T, s_t, r_ema = vfls_active_now.step(
+                    d_fake_g.detach(),
+                    last_real_logits,
+                    d_loss=float(d_loss.item())
+                )
+                target_real = torch.full((bs,), 1.0, device=device)
+                if hasattr(vfls_active_now, "generator_loss"):
+                    g_loss = vfls_active_now.generator_loss(d_fake_g, target_real)
                 else:
-                    g_loss = feat_loss
-
-                g_loss.backward()
-                opt_G.step()
-
-            # === DynGAN ===
-            elif base_model == "dyngan":
-                # D step (standard)
-                last_real_logits = None
-                last_real_var_sig = 0.0
-                for _ in range(n_critic):
-                    opt_D.zero_grad()
-                    z = torch.randn(bs, zdim, 1, 1, device=device)
-                    fake = G(z).detach()
-                    d_real = D(real)
-                    d_fake = D(fake)
-                    y_real = torch.full((bs,), real_lbl, device=device)
-                    y_fake = torch.full((bs,), fake_lbl, device=device)
-                    d_loss = bce(d_real, y_real) + bce(d_fake, y_fake)
-                    d_loss.backward()
-                    opt_D.step()
-
-                    # Capture LAST D-step's logits/stats for G-step
-                    with torch.no_grad():
-                        last_real_logits = d_real.detach()
-
-                # G step with dynamic temperature
-                opt_G.zero_grad()
-                z = torch.randn(bs, zdim, 1, 1, device=device)
-                fake = G(z)
-                d_fake_g = D(fake)
-                g_logits = dyngan_ctl.scale(d_fake_g)
-
-                if vfls_active_now is not None:
-                    # Experimental combo: apply VFLS after DynGAN scaling
-                    T, s_t, r_ema = vfls_active_now.step(
-                        g_logits.detach(),
-                        last_real_logits,
-                        d_loss=float(d_loss.item())
-                    )
-
-                    g_logits = vfls_active_now.scale(g_logits)
-
-                g_loss = bce(g_logits,
-                             torch.full((bs,), 1.0, device=device))
-                g_loss.backward()
-                opt_G.step()
-
-            # DCGAN / SNGAN (+ optional VFLS)
+                    logits_scaled = vfls_active_now.scale(d_fake_g)
+                    g_loss = bce(logits_scaled, target_real)
             else:
-                last_real_logits = None
-                last_real_var_sig = 0.0
+                g_loss = bce(d_fake_g, torch.full((bs,), 1.0, device=device))
 
-                # D step
-                for _ in range(n_critic):
-                    opt_D.zero_grad()
-                    z = torch.randn(bs, zdim, 1, 1, device=device)
-                    fake = G(z).detach()
-                    d_real = D(real)
-                    d_fake = D(fake)
-                    y_real = torch.full((bs,), real_lbl, device=device)
-                    y_fake = torch.full((bs,), fake_lbl, device=device)
-                    d_loss = bce(d_real, y_real) + bce(d_fake, y_fake)
-                    d_loss.backward()
-                    opt_D.step()
-
-                    # Always capture the LAST D-step's logits/stats for G-step
-                    with torch.no_grad():
-                        last_real_logits = d_real.detach()
-
-                # G step
-                opt_G.zero_grad()
-                z = torch.randn(bs, zdim, 1, 1, device=device)
-                fake = G(z)
-                d_fake_g = D(fake)
-
-                if vfls_active is not None:
-                    # VFLS-augmented model
-                    T, s_t, r_ema = vfls_active.step(
-                        d_fake_g.detach(),
-                        last_real_logits,
-                        d_loss=float(d_loss.item())
-                    )
-
-                    logits_scaled = vfls_active.scale(d_fake_g)
-                    g_loss = bce(
-                        logits_scaled,
-                        torch.full((bs,), 1.0, device=device))
-                else:
-                    # Pure base model (DCGAN / SNGAN)
-                    g_loss = bce(
-                        d_fake_g,
-                        torch.full((bs,), 1.0, device=device))
-
-                g_loss.backward()
-                opt_G.step()
+            g_loss.backward()
+            opt_G.step()
 
             g_last = float(g_loss.item())
             d_last = float(d_loss.item())
             global_step += 1
+            epoch_total_steps += 1
 
             # Get current T and S for logging
             T_log = 1.0
             s_ema_log = 0.0
             deficit_log = 0.0
             
-            vfls_active_now = vfls_active
             if vfls_active_now is not None:
                 T_log = vfls_active_now.T
-                s_ema_log = vfls_active_now._s_fake_ema or 0.0
-                deficit_log = max(0.0, (vfls_active_now._s_real_ema or 0.0) - (vfls_active_now._s_fake_ema or 0.0))
+                if hasattr(vfls_active_now, "_s_fake_ema") and hasattr(vfls_active_now, "_s_real_ema"):
+                    s_ema_log = vfls_active_now._s_fake_ema or 0.0
+                    deficit_log = max(
+                        0.0,
+                        (vfls_active_now._s_real_ema or 0.0) - (vfls_active_now._s_fake_ema or 0.0),
+                    )
+                elif hasattr(vfls_active_now, "_s_ema"):
+                    s_ema_log = vfls_active_now._s_ema or 0.0
+                    # For V2 logs, Deficit column stores s_norm proxy.
+                    deficit_log = float(getattr(vfls_active_now, "_last_s_norm", 0.0))
 
-            if dyngan_ctl is not None and base_model == "dyngan":
-                # Add dyngan multiplier if combined
-                T_log *= dyngan_ctl.T
+            if d_last <= early_stop_d_zero_threshold:
+                epoch_d_zero_steps += 1
+            if d_last <= early_stop_d_low_threshold:
+                epoch_d_low_steps += 1
+            if T_log >= early_stop_t_high_threshold:
+                epoch_t_high_steps += 1
 
             training_steps.append({
                 "epoch": epoch,
@@ -1147,6 +1003,50 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 print(f"  Epoch [{epoch + 1}/{cfg['epochs']}] "
                       f"Step [{step_i}/{len(loader)}] "
                       f"D={d_last:.4f} G={g_last:.4f} T={T_log:.4f}")
+
+        trained_epochs = epoch + 1
+
+        if early_stop_enabled and epoch_total_steps >= early_stop_min_epoch_steps:
+            current_epoch = epoch + 1
+            gate_epoch = current_epoch >= early_stop_min_epoch
+            if early_stop_check_after_warmup:
+                gate_epoch = gate_epoch and current_epoch > warmup_epochs
+
+            zero_d_ratio = epoch_d_zero_steps / max(1, epoch_total_steps)
+            low_d_ratio = epoch_d_low_steps / max(1, epoch_total_steps)
+            high_t_ratio = epoch_t_high_steps / max(1, epoch_total_steps)
+
+            early_stop_epoch_stats.append({
+                "epoch": current_epoch,
+                "steps": epoch_total_steps,
+                "zero_d_ratio": round(zero_d_ratio, 6),
+                "low_d_ratio": round(low_d_ratio, 6),
+                "high_t_ratio": round(high_t_ratio, 6),
+            })
+
+            hard_fail = (
+                zero_d_ratio >= early_stop_zero_d_ratio_stop
+                and high_t_ratio >= early_stop_high_t_ratio_stop
+            )
+            soft_fail = (
+                low_d_ratio >= early_stop_low_d_ratio_stop
+                and high_t_ratio >= early_stop_high_t_ratio_stop
+            )
+
+            if gate_epoch and (hard_fail or soft_fail):
+                early_stop_triggered = True
+                early_stop_reason = (
+                    "hard_fail_zero_d_and_high_t" if hard_fail else "soft_fail_low_d_and_high_t"
+                )
+                early_stop_epoch = current_epoch
+                early_stop_global_step = global_step
+                print(
+                    "[early-stop] "
+                    f"epoch={current_epoch} reason={early_stop_reason} "
+                    f"zero_d_ratio={zero_d_ratio:.3f} "
+                    f"low_d_ratio={low_d_ratio:.3f} high_t_ratio={high_t_ratio:.3f}"
+                )
+                break
 
     # ---- Save representative image ----
     with torch.no_grad():
@@ -1198,11 +1098,10 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
         "model": model_name,
         "base_model": base_model,
         "vfls_mode": vfls_mode,
-        "experimental_combo": bool(
-            vfls_mode is not None and base_model in {"improvedteq", "dyngan"}
-        ),
+        "experimental_combo": False,
         "seed": seed,
         "epochs": cfg["epochs"],
+        "trained_epochs": trained_epochs,
         "label_smoothing": cfg["label_smoothing"],
         "effective_labels": {
             "real": real_lbl,
@@ -1220,6 +1119,25 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
         "pixel_precision": px_prec,
         "pixel_recall": px_rec,
         "diversity_l2": diversity,
+        "early_stop": {
+            "enabled": early_stop_enabled,
+            "triggered": early_stop_triggered,
+            "reason": early_stop_reason,
+            "stop_epoch": early_stop_epoch,
+            "stop_global_step": early_stop_global_step,
+            "criteria": {
+                "min_epoch": early_stop_min_epoch,
+                "check_after_warmup": early_stop_check_after_warmup,
+                "min_epoch_steps": early_stop_min_epoch_steps,
+                "d_loss_zero_threshold": early_stop_d_zero_threshold,
+                "d_loss_low_threshold": early_stop_d_low_threshold,
+                "t_high_threshold": early_stop_t_high_threshold,
+                "zero_d_ratio_stop": early_stop_zero_d_ratio_stop,
+                "low_d_ratio_stop": early_stop_low_d_ratio_stop,
+                "high_t_ratio_stop": early_stop_high_t_ratio_stop,
+            },
+            "epoch_stats": early_stop_epoch_stats,
+        },
     }
 
     with open(out_dir / "run_log.json", "w", encoding="utf-8") as f:
