@@ -18,17 +18,15 @@
 | $x=G(z)$ | 생성 샘플 |
 | $\ell = D(x)$ | 판별자 raw logit |
 | $c_t$ | 시점 $t$의 로짓 스케일 계수 ($c_t \ge 1$) |
-| $S_t$ | 가짜 샘플 로짓 로그-분산 신호 |
-| $\bar S$ | 초기 $N_b$ step 분산 평균 (고정 기준선) |
-| $\hat S_t$ | 분산 EMA 평활값 |
-| $\tau$ | 정규화 분산 임계값 |
-| $\tau_{\text{safe}}$ | 비대칭 감쇠 안전 영역 임계값 |
-| $k$ | 연속 저분산 카운트 임계치 |
-| $\alpha_{\text{up}},\alpha_{\text{down}}$ | 스케일 증폭/감소 계수 |
-| $N_b$ | 기준선 수집 step 수 |
+| $S_{\text{real},t}$ | 실제 샘플 로짓 로그-분산 신호 |
+| $S_{\text{fake},t}$ | 가짜 샘플 로짓 로그-분산 신호 |
+| $\hat{S}_{\text{real},t},\hat{S}_{\text{fake},t}$ | 각각의 EMA 평활값 |
+| $\Delta_t$ | 결손값 (Deficit): $\max(0, \hat{S}_{\text{real}} - \hat{S}_{\text{fake}})$ |
+| $\tau$ | 결손값 임계값 |
+| $k$ | 연속 고결손 카운트 임계치 |
 | $\lambda_e$ | D loss 비상 브레이크 비율 |
 
-문서에서는 논문 기호를 $c_t$로 통일한다. 구현 코드에서 같은 역할을 하는 레거시 변수명은 `T`다.
+문서에서는 논문 기호를 $c_t$로 통일한다. 구현 코드에서 같은 역할을 하는 변수명은 `T`다.
 
 ---
 
@@ -81,52 +79,52 @@ $|\ell|$가 큰 구간에서 $c_t$를 키우면 입력 절대값이 작아져 �
 
 ---
 
-## 4. 분산 피드백 제어
+## 4. 결손값 기반 분산 피드백 제어 (Deficit-VFLS)
 
 ### 4.1. 상태량 정의
 
-가짜 샘플 로즿 분산을 상태량으로 둔다.
+실제 샘플과 가짜 샘플 양쪽의 판별자 로짓 분산을 상태량으로 둔다.
 
 $$
-S_t = \log\left(1 + \mathrm{Var}(\ell_{\text{fake},t})\right)
+S_{\text{real},t} = \log\left(1 + \mathrm{Var}(\ell_{\text{real},t})\right), \quad
+S_{\text{fake},t} = \log\left(1 + \mathrm{Var}(\ell_{\text{fake},t})\right)
 $$
 
-기준값은 훈련 초기 $N_b$ step 동안 수집한 값의 평균으로 고정한다.
+양 신호를 EMA로 평활한다.
 
 $$
-\bar S = \frac{1}{N_b}\sum_{i=1}^{N_b} S_i
-$$
-
-캘리브레이션 이후에는 현재 값을 EMA로 평활하고 고정 기준값 대비 정규화한다.
-
-$$
-\hat S_t = \gamma \hat S_{t-1} + (1-\gamma)S_t
+\hat{S}_{\text{real},t} = \gamma \hat{S}_{\text{real},t-1} + (1-\gamma)S_{\text{real},t}
 $$
 
 $$
-S_{\text{norm},t} = \frac{\hat S_t}{\bar S + \epsilon}
+\hat{S}_{\text{fake},t} = \gamma \hat{S}_{\text{fake},t-1} + (1-\gamma)S_{\text{fake},t}
 $$
 
-이 구조는 기준값이 훈련 동태를 따라 표류하지 않으므로, 판별자의 점진적 강화(slow drift)를 감지할 수 있다.
+**결손값(Deficit)**은 실제 데이터 대비 생성 데이터의 다양성 부족을 정량화한다.
+
+$$
+\Delta_t = \max\left(0,\; \hat{S}_{\text{real},t} - \hat{S}_{\text{fake},t}\right)
+$$
+
+이 구조는 기존의 자기참조 정규화($S/\bar{S}$)를 폐기하고, 실제 데이터의 판별자 반응을 **실측 기준선**으로 사용한다. 이를 통해 데이터셋의 고유 난이도(판별자 수렴 속도)를 자연스럽게 상쇄한다.
 
 ### 4.2. 전이 규칙
 
-정규화 분산이 임계값보다 낮은 상태가 $k$회 연속이면 스케일을 즉시 증폭한다.
+결손값이 임계값보다 높은 상태가 $k$회 연속이면 스케일을 즉시 증폭한다.
 
 $$
-c_t \leftarrow \min(c_t \cdot \alpha_{\text{up}}, c_{\max})
+\text{if } \Delta_t > \tau \text{ for } k \text{ consecutive steps}: \quad
+c_t \leftarrow \min(c_t \cdot 1.3,\; c_{\max})
 $$
 
-비대칭 감쇠: 정규화 분산이 안전 영역($S_{\text{norm}} > \tau_{\text{safe}}$)에 있을 때만 감소시킨다.
+비대칭 감쇠: 결손값이 임계값의 절반 이하일 때(생성자가 충분히 건강할 때)만 감소시킨다.
 
 $$
-c_t \leftarrow \max(c_t \cdot \alpha_{\text{down}}, c_{\min})
-\quad \text{if } S_{\text{norm},t} > \tau_{\text{safe}}
+\text{if } \Delta_t < \tau \cdot 0.5: \quad
+c_t \leftarrow \max(c_t \cdot 0.995,\; 1.0)
 $$
 
-$\tau \le S_{\text{norm}} \le \tau_{\text{safe}}$ 구간에서는 $c_t$를 유지한다. 이 비대칭 구조는 증폭 후 $c_t$가 즉시 하락하는 문제를 방지한다.
-
-여기에 cooldown을 두어 연속 증폭을 제한한다.
+$\tau \cdot 0.5 \le \Delta_t \le \tau$ 구간에서는 $c_t$를 유지한다. 이 비대칭 구조는 증폭 후 $c_t$가 즉시 하락하는 문제를 방지한다.
 
 ### 4.3. 비상 브레이크 (D loss 모니터링)
 
@@ -138,38 +136,36 @@ $$
 \text{if } L_D(t) < \lambda_e \cdot \overline{L_D}(t) \implies c_t \leftarrow c_{\max}
 $$
 
-복구 조건: D loss가 EMA의 60% 이상으로 회복되면 비상 모드를 해제한다.
-
 ### 4.4. 의사코드
 
 ```text
-# Calibration phase (first N_b steps)
-collect S_t into baseline buffer
-S_bar = mean(buffer) when |buffer| >= N_b
+# Dual variance tracking (every step)
+S_real = log1p(Var(logits_real))
+S_fake = log1p(Var(logits_fake))
+S_real_ema = gamma * S_real_ema + (1 - gamma) * S_real
+S_fake_ema = gamma * S_fake_ema + (1 - gamma) * S_fake
 
-# Emergency brake (every step)
-update D_loss_ema
-if D_loss < lambda_e * D_loss_ema:
-    c = c_max; emergency = true; return
-if emergency and D_loss > 0.6 * D_loss_ema:
-    emergency = false
+# Deficit calculation
+deficit = max(0, S_real_ema - S_fake_ema)
 
-# Variance feedback (after calibration)
-S_hat = ema_smooth(S_t)
-S_norm = S_hat / (S_bar + eps)
-
-if S_norm < tau:
-    low_count += 1
+# Scale-up: sustained high deficit
+if deficit > tau:
+    high_count += 1
 else:
-    low_count = 0
+    high_count = 0
 
-if low_count >= k and steps_since_up >= cooldown:
-    c = min(c * alpha_up, c_max)
-    low_count = 0; steps_since_up = 0
-else:
-    if S_norm > tau_safe:           # asymmetric decay
-        c = max(c * alpha_down, c_min)
-    steps_since_up += 1
+if high_count >= k:
+    c = min(c * 1.3, c_max)
+
+# Asymmetric decay: only when generator is healthy
+if deficit < tau * 0.5:
+    c = max(c * 0.995, 1.0)
+
+# Emergency brake (D loss monitoring)
+if d_loss is not None:
+    update d_loss_ema
+    if d_loss < lambda_e * d_loss_ema:
+        c = c_max
 ```
 
 ---
@@ -178,15 +174,13 @@ else:
 
 | 파라미터 | 역할 | 실무 해석 |
 |------|------|------|
-| $\gamma$ | EMA 관성 | 클수록 현재 신호가 천천히 반영됨 |
-| $\tau$ | 저분산 판정 기준 | 작을수록 보수적 반응 |
-| $\tau_{\text{safe}}$ | 안전 영역 하한 | $\tau_{\text{safe}} = 1.5\tau$ 권장 |
-| $k$ | 연속성 필터 | 잡음성 이벤트 억제 |
-| cooldown | 반응 간격 제한 | 과잉 제어 방지 |
-| $\alpha_{\text{up}}$ | 즉각적 증폭 강도 | 급락 구간 대응 속도 |
-| $\alpha_{\text{down}}$ | 평시 감소 속도 | 안전 영역에서만 적용 |
-| $N_b$ | 기준선 수집 step 수 | 초기 캘리브레이션 기간 |
-| $\lambda_e$ | 비상 브레이크 비율 | D loss 급락 감지 민감도 |
+| $\gamma$ | EMA 관성 (기본 0.95) | 클수록 현재 신호가 천천히 반영됨 |
+| $\tau$ | 결손값 임계값 (기본 0.2) | 작을수록 민감하게 반응 |
+| $k$ | 연속성 필터 (기본 5) | 잡음성 이벤트 억제 |
+| $c_{\max}$ | 최대 스케일 계수 (기본 2.0) | 과잉 개입 상한 |
+| $\lambda_e$ | 비상 브레이크 비율 (기본 0.3) | D loss 급락 감지 민감도 |
+
+$\tau = 0.2$는 다중 데이터셋 캘리브레이션에서 도출되었다. MNIST(P90=0.10)의 정상 노이즈와 CIFAR-10(P90=0.46)의 붕괴 신호 사이에서 범용적으로 동작하는 값이다.
 
 ---
 
@@ -194,18 +188,17 @@ else:
 
 | 문서 기호 | 구현 변수 | 위치 |
 |------|------|------|
-| $\ell$ | `d_fake_g` | `RUNPOD_SUITE/trainers/train_gan_family.py` |
-| $\ell/c_t$ | `self.scale(logits)` | `RUNPOD_SUITE/trainers/train_gan_family.py` |
-| $\mathcal{L}_{G,c}^{\mathrm{comp}}$ | `bce_generator_loss()` | `RUNPOD_SUITE/trainers/train_gan_family.py` |
-| $S_t$ | `logits_fake.var()` | `RUNPOD_SUITE/trainers/train_gan_family.py` |
-| $\bar S$ | `self._s_baseline` | `RUNPOD_SUITE/trainers/train_gan_family.py` |
-| $\hat S_t$ | `self._s_mean` | `RUNPOD_SUITE/trainers/train_gan_family.py` |
-| $\tau, k$ | `self.tau`, `self.k` | `RUNPOD_SUITE/trainers/train_gan_family.py` |
-| $\tau_{\text{safe}}$ | `self._safe_zone` | `RUNPOD_SUITE/trainers/train_gan_family.py` |
-| $\lambda_e$ | `self._d_loss_emergency_ratio` | `RUNPOD_SUITE/trainers/train_gan_family.py` |
-| cooldown | `self.cooldown` | `RUNPOD_SUITE/trainers/train_gan_family.py` |
+| $\ell$ | `d_fake_g`, `d_real` | `RUNPOD_SUITE/trainers/train_gan_family.py` |
+| $\ell/c_t$ | `self.scale(logits)` | `VFLSController.scale()` |
+| $S_{\text{real},t}$ | `s_real = math.log1p(v_real)` | `VFLSController.step()` |
+| $S_{\text{fake},t}$ | `s_fake = math.log1p(v_fake)` | `VFLSController.step()` |
+| $\hat{S}_{\text{real},t}$ | `self._s_real_ema` | `VFLSController.step()` |
+| $\hat{S}_{\text{fake},t}$ | `self._s_fake_ema` | `VFLSController.step()` |
+| $\Delta_t$ | `deficit = max(0, s_real_ema - s_fake_ema)` | `VFLSController.step()` |
+| $\tau, k$ | `self.tau`, `self.k` | `VFLSController.__init__()` |
+| $\lambda_e$ | `self.emergency_ratio` | `VFLSController.__init__()` |
 
-본 문서의 구현 대응표는 벤치마크 구현(`RUNPOD_SUITE/trainers/train_gan_family.py`)을 기준으로 한다.
+본 문서의 구현 대응표는 벤치마크 구현(`RUNPOD_SUITE/trainers/train_gan_family.py`)의 `VFLSController` 클래스를 기준으로 한다.
 
 ---
 

@@ -387,73 +387,12 @@ def gradient_penalty(D, real, fake, device):
 
 
 # ---------------------------------------------------------------------------
-# vfls Controller (variance-feedback logit scaling)
+# VFLS Controller (Deficit-VFLS: variance-feedback logit scaling)
 # ---------------------------------------------------------------------------
 
 class VFLSController:
     """
-    RS-VFLS (Robust Sigmoid-based Variance-Focused Loss Scaling) controller.
-
-    Adaptive temperature scaling for GAN generator training:
-
-    1. Inverse Ratio: ratio = Var(sigmoid(real)) / (Var(sigmoid(fake)) + eps)
-       Measures relative diversity rather than absolute variance.
-       Clipped to [0, clip_max] to prevent early-training explosion.
-
-    2. Input EMA: Smooths the clipped ratio signal for reactive yet stable control.
-
-    3. Rectified Sigmoid: T = 1.0 + (T_max-1.0) * max(0, sig(beta*(r-tau))-0.5)*2
-       Ensures T=1.0 (no intervention) below tau, smooth increase above.
-    """
-
-    def __init__(
-        self,
-        tau=1.5, T_max=2.0,
-        ema_decay=0.95,
-        beta=3.0,
-        clip_max=5.0,
-    ):
-        self.tau = tau
-        self.T = 1.0
-        self.T_max = T_max
-        self.ema_decay = ema_decay
-        self.beta = beta
-        self.clip_max = clip_max
-        self._s_mean = None
-
-    def step(self, logits_fake, var_real_sigmoid):
-        with torch.no_grad():
-            probs_fake = torch.sigmoid(logits_fake)
-            s_fake_sig = float(probs_fake.var().item())
-
-        denom = max(s_fake_sig, 1e-8)
-        ratio_batch = var_real_sigmoid / denom
-
-        # Clip to prevent early-training explosion
-        ratio_clipped = min(ratio_batch, self.clip_max)
-
-        # Smooth the input signal
-        if self._s_mean is None:
-            self._s_mean = ratio_clipped
-        self._s_mean = self.ema_decay * self._s_mean + (1.0 - self.ema_decay) * ratio_clipped
-
-        # Rectified Sigmoid
-        z = self.beta * (self._s_mean - self.tau)
-        z_clipped = max(min(z, 50.0), -50.0)
-        raw_sig = 1.0 / (1.0 + math.exp(-z_clipped))
-        scaled_penalty = max(0.0, (raw_sig - 0.5) * 2.0)
-        self.T = 1.0 + (self.T_max - 1.0) * scaled_penalty
-
-        return self.T, s_fake_sig, self._s_mean
-
-    def scale(self, logits):
-        return logits / self.T
-
-
-class VFLSControllerV4:
-    """
-    VFLS V4 (Direction D): Deficit-VFLS.
-    Combines V2's Log-Variance strength with V3's relative comparison logic.
+    Deficit-VFLS: Variance-Feedback Logit Scaling controller.
 
     - Base Signal: log1p(Var(logits)) (Stable and aggressive)
     - Deficit: max(0, s_real_ema - s_fake_ema) (relative to real data dominance)
@@ -897,21 +836,12 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
     v_params = cfg.get("__temp_vfls_params__", cfg)
     
     if vfls_mode:
-        if "v4" in vfls_mode:
-            vfls_active = VFLSControllerV4(
-                tau=v_params.get("vfls_tau", 0.1),
-                T_max=v_params.get("vfls_t_max", 2.0),
-                ema_decay=v_params.get("vfls_ema_decay", 0.95),
-                k=v_params.get("vfls_k", 5)
-            )
-        else:
-            vfls_active = VFLSController(
-                tau=v_params.get("vfls_tau", 1.5),
-                T_max=v_params.get("vfls_t_max", 2.0),
-                ema_decay=v_params.get("vfls_ema_decay", 0.95),
-                beta=v_params.get("vfls_beta", 3.0),
-                clip_max=v_params.get("vfls_clip_max", 5.0)
-            )
+        vfls_active = VFLSController(
+            tau=v_params.get("vfls_tau", 0.2),
+            T_max=v_params.get("vfls_t_max", 2.0),
+            ema_decay=v_params.get("vfls_ema_decay", 0.95),
+            k=v_params.get("vfls_k", 5)
+        )
 
     if base_model == "dyngan":
         dyngan_ctl = DynGANController(
@@ -936,7 +866,6 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
 
     g_last = 0.0
     d_last = 0.0
-    last_real_var_sig = 0.01  # Initial placeholder for Real variance
     training_steps = []
     global_step = 0
 
@@ -966,7 +895,6 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
             if base_model == "wgan_gp":
                 # D step
                 last_real_logits = None
-                last_real_var_sig = 0.0
                 for _ in range(n_critic):
                     opt_D.zero_grad()
                     z = torch.randn(bs, zdim, 1, 1, device=device)
@@ -981,7 +909,6 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                     # Capture the LAST D-step's logits/stats for G-step
                     with torch.no_grad():
                         last_real_logits = d_real.detach()
-                        last_real_var_sig = float(torch.sigmoid(d_real).var().item())
 
                 # G step
                 opt_G.zero_grad()
@@ -990,14 +917,11 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 d_fake_g = D(fake)
 
                 if vfls_active_now is not None:
-                    if isinstance(vfls_active_now, VFLSControllerV4):
-                        T, s_t, r_ema = vfls_active_now.step(
-                            d_fake_g.detach(),
-                            last_real_logits,
-                            d_loss=float(d_loss.item())
-                        )
-                    else:
-                        T, s_t, r_ema = vfls_active_now.step(d_fake_g.detach(), last_real_var_sig)
+                    T, s_t, r_ema = vfls_active_now.step(
+                        d_fake_g.detach(),
+                        last_real_logits,
+                        d_loss=float(d_loss.item())
+                    )
 
                     logits_scaled = vfls_active_now.scale(d_fake_g)
                     g_loss = -torch.mean(logits_scaled)
@@ -1028,7 +952,6 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                     # Capture LAST D-step's logits/stats for G-step
                     with torch.no_grad():
                         last_real_logits = d_real.detach()
-                        last_real_var_sig = float(torch.sigmoid(d_real).var().item())
 
                 # G step
                 opt_G.zero_grad()
@@ -1038,14 +961,11 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 d_fake_g = D(fake_noise)
 
                 if vfls_active_now is not None:
-                    if isinstance(vfls_active_now, VFLSControllerV4):
-                        T, s_t, r_ema = vfls_active_now.step(
-                            d_fake_g.detach(),
-                            last_real_logits,
-                            d_loss=float(d_loss.item())
-                        )
-                    else:
-                        T, s_t, r_ema = vfls_active_now.step(d_fake_g.detach(), last_real_var_sig)
+                    T, s_t, r_ema = vfls_active_now.step(
+                        d_fake_g.detach(),
+                        last_real_logits,
+                        d_loss=float(d_loss.item())
+                    )
 
                     logits_scaled = vfls_active_now.scale(d_fake_g)
                     g_logits = logits_scaled
@@ -1086,7 +1006,11 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 if vfls_active is not None:
                     # Experimental combo: feature matching + VFLS-scaled BCE auxiliary term
                     d_fake_g = D(fake)
-                    T, s_t, r_ema = vfls_active.step(d_fake_g.detach(), last_real_var_sig)
+                    T, s_t, r_ema = vfls_active.step(
+                        d_fake_g.detach(),
+                        last_real_logits,
+                        d_loss=float(d_loss.item())
+                    )
                     g_logits = vfls_active.scale(d_fake_g)
                     aux_w = cfg.get("improvedteq_vfls_aux_weight", 0.5)
                     adv_aux = bce(g_logits, torch.full((bs,), 1.0, device=device))
@@ -1117,7 +1041,6 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                     # Capture LAST D-step's logits/stats for G-step
                     with torch.no_grad():
                         last_real_logits = d_real.detach()
-                        last_real_var_sig = float(torch.sigmoid(d_real).var().item())
 
                 # G step with dynamic temperature
                 opt_G.zero_grad()
@@ -1128,14 +1051,11 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
 
                 if vfls_active_now is not None:
                     # Experimental combo: apply VFLS after DynGAN scaling
-                    if isinstance(vfls_active_now, VFLSControllerV4):
-                        T, s_t, r_ema = vfls_active_now.step(
-                            g_logits.detach(),
-                            last_real_logits,
-                            d_loss=float(d_loss.item())
-                        )
-                    else:
-                        T, s_t, r_ema = vfls_active_now.step(g_logits.detach(), last_real_var_sig)
+                    T, s_t, r_ema = vfls_active_now.step(
+                        g_logits.detach(),
+                        last_real_logits,
+                        d_loss=float(d_loss.item())
+                    )
 
                     g_logits = vfls_active_now.scale(g_logits)
 
@@ -1165,7 +1085,6 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                     # Always capture the LAST D-step's logits/stats for G-step
                     with torch.no_grad():
                         last_real_logits = d_real.detach()
-                        last_real_var_sig = float(torch.sigmoid(d_real).var().item())
 
                 # G step
                 opt_G.zero_grad()
@@ -1175,15 +1094,11 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
 
                 if vfls_active is not None:
                     # VFLS-augmented model
-                    if isinstance(vfls_active, VFLSControllerV4):
-                        T, s_t, r_ema = vfls_active.step(
-                            d_fake_g.detach(),
-                            last_real_logits,
-                            d_loss=float(d_loss.item())
-                        )
-                    else:
-                        # Legacy/V3 mode (sigmoid variance)
-                        T, s_t, r_ema = vfls_active.step(d_fake_g.detach(), last_real_var_sig)
+                    T, s_t, r_ema = vfls_active.step(
+                        d_fake_g.detach(),
+                        last_real_logits,
+                        d_loss=float(d_loss.item())
+                    )
 
                     logits_scaled = vfls_active.scale(d_fake_g)
                     g_loss = bce(
@@ -1210,11 +1125,8 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
             vfls_active_now = vfls_active
             if vfls_active_now is not None:
                 T_log = vfls_active_now.T
-                if isinstance(vfls_active_now, VFLSControllerV4):
-                    s_ema_log = vfls_active_now._s_fake_ema or 0.0
-                    deficit_log = max(0.0, (vfls_active_now._s_real_ema or 0.0) - (vfls_active_now._s_fake_ema or 0.0))
-                else:
-                    s_ema_log = vfls_active_now._s_mean or 0.0
+                s_ema_log = vfls_active_now._s_fake_ema or 0.0
+                deficit_log = max(0.0, (vfls_active_now._s_real_ema or 0.0) - (vfls_active_now._s_fake_ema or 0.0))
 
             if dyngan_ctl is not None and base_model == "dyngan":
                 # Add dyngan multiplier if combined
@@ -1229,7 +1141,6 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 "T": round(T_log, 6),
                 "S_ema": round(s_ema_log, 6),
                 "Deficit": round(deficit_log, 6),
-                "VarRealSig": round(last_real_var_sig, 6),
             })
 
             if step_i % 200 == 0:
