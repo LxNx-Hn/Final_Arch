@@ -3,6 +3,7 @@
 # Usage:
 #   bash scripts/runpod_start.sh taugrid-screen
 #   bash scripts/runpod_start.sh taugrid-full
+#   bash scripts/runpod_start.sh sngan-final36
 #   bash scripts/runpod_start.sh            # 기본: taugrid-screen
 set -euo pipefail
 
@@ -20,7 +21,10 @@ if [ "$MODE" = "taugrid-screen" ]; then
 elif [ "$MODE" = "taugrid-full" ]; then
     echo "[MODE] Running tau-grid full suite"
     python scripts/run_suite.py --config configs/suite_config_taugrid_v2legacy_v4_full.json
+elif [ "$MODE" = "sngan-final36" ]; then
+    echo "[MODE] Running final 36-run SNGAN V2/V4 tau-grid suite"
+    python scripts/run_suite.py --config configs/suite_config_sngan_v2_v4_taugrid_final36.json
 else
-    echo "Unknown mode: $MODE (use 'taugrid-screen' or 'taugrid-full')"
+    echo "Unknown mode: $MODE (use 'taugrid-screen', 'taugrid-full', or 'sngan-final36')"
     exit 1
 fi

@@ -66,6 +66,6 @@
   "artifact_policy": {
     "single_image": true,
     "single_log": true,
-    "prune_run_dirs": true
+    "prune_run_dirs": false
   }
 }

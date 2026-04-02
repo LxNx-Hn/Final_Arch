@@ -10,7 +10,6 @@ Reads run_log.json from each run directory and produces:
 import argparse
 import json
 import math
-import shutil
 from collections import defaultdict
 from pathlib import Path
 
@@ -218,29 +217,10 @@ def main():
 
     policy = cfg.get("artifact_policy", {})
     if policy.get("prune_run_dirs", False):
-        expected_runs = len(manifest)
-        collected_runs = len(rows)
-        missing_fid = [r for r in rows if r.get("fid") is None]
-
-        # Safety guard: keep run directories if aggregation is incomplete
-        # or if FID is missing in any run, so debugging artifacts are preserved.
-        if collected_runs != expected_runs:
-            print(
-                "[aggregate][skip-prune] "
-                f"collected runs {collected_runs}/{expected_runs}; "
-                "run dirs kept for inspection."
-            )
-        elif missing_fid:
-            print(
-                "[aggregate][skip-prune] "
-                f"found {len(missing_fid)} run(s) with null FID; "
-                "run dirs kept for inspection."
-            )
-        else:
-            for m in manifest:
-                run_dir = Path(m["out_dir"])
-                if run_dir.exists():
-                    shutil.rmtree(run_dir, ignore_errors=True)
+        print(
+            "[aggregate][skip-prune] prune_run_dirs=true is ignored; "
+            "run dirs are always preserved."
+        )
 
     print(f"[aggregate] wrote {final_log}")
     print(f"[aggregate] wrote {final_png}")

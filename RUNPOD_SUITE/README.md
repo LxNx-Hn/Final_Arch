@@ -51,6 +51,7 @@ tmux new -s gan_train
 | `suite_config_v2_v4.json` | (옵션) 현재 V2 vs V4 비교 실험(fixed-only) | `python scripts/run_suite.py --config configs/suite_config_v2_v4.json` | `./outputs_v2_v4` | 18 |
 | `suite_config_taugrid_v2legacy_v4_screen.json` | tau-grid 1차 스크리닝(40 epoch, seed=42, early stop, fixed-only) | `python scripts/run_suite.py --config configs/suite_config_taugrid_v2legacy_v4_screen.json` | `./outputs_taugrid_v2legacy_v4_screen` | 32 |
 | `suite_config_taugrid_v2legacy_v4_full.json` | tau-grid 최종 검증(100 epoch, 3 seeds, early stop, fixed-only) | `python scripts/run_suite.py --config configs/suite_config_taugrid_v2legacy_v4_full.json` | `./outputs_taugrid_v2legacy_v4_full` | 96 |
+| `suite_config_sngan_v2_v4_taugrid_final36.json` | 최종 비교 실험(SNGAN v2/v4, tau=0.2/0.5/1.0, fixed-only) | `python scripts/run_suite.py --config configs/suite_config_sngan_v2_v4_taugrid_final36.json` | `./outputs_sngan_v2_v4_taugrid_final36` | 36 |
 | `suite_config_baseline_full.json` | (옵션/레거시) baseline full 범위 실험 | `python scripts/run_suite.py --config configs/suite_config_baseline_full.json` | `./outputs_baseline_full` | 108 |
 | `suite_config_appendix.json` | (옵션/레거시) appendix 조합 실험(fixed-only) | `python scripts/run_suite.py --config configs/suite_config_appendix.json` | `./outputs_appendix` | 12 |
 
@@ -65,6 +66,7 @@ run 수 계산은 `datasets x models x seeds` 기준입니다.
 ```bash
 python scripts/run_suite.py --config configs/suite_config_taugrid_v2legacy_v4_screen.json
 python scripts/run_suite.py --config configs/suite_config_taugrid_v2legacy_v4_full.json
+python scripts/run_suite.py --config configs/suite_config_sngan_v2_v4_taugrid_final36.json
 ```
 
 `runpod_start.sh`는 보조 스크립트로만 남겨두고, 메인 실행 경로는 위 `run_suite.py --config`입니다.
@@ -84,7 +86,7 @@ python scripts/run_suite.py --config configs/suite_config_taugrid_v2legacy_v4_fu
 
 - `early_stop`(tau-grid config): 붕괴 패턴 감지 시 epoch 중간 종료
 - `fid_n_samples`: screen(3000), full(10000)처럼 단계별 샘플 수를 다르게 운용
-- `artifact_policy.prune_run_dirs`: screen에서는 true로 용량 절약, full에서는 false로 로그 보존
+- `artifact_policy.prune_run_dirs`: 현재는 false 권장(개별 run 로그 보존)
 
 ---
 
