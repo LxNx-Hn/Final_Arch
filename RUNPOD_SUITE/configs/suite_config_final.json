@@ -30,7 +30,7 @@
     "enabled": false
   },
   "early_stop": {
-    "enabled": true,
+    "enabled": false,
     "min_epoch": 8,
     "min_epoch_steps": 100,
     "d_loss_zero_threshold": 0.01,

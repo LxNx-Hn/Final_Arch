@@ -92,6 +92,37 @@ BASE_MODELS = {
     "sngan",
 }
 
+_SSL_DOWNLOAD_PATCHED = False
+
+
+def maybe_enable_insecure_ssl_download():
+    """Optionally disable SSL verification for dataset download only.
+
+    Default behavior remains secure (verification ON). This fallback is
+    activated only when ALLOW_INSECURE_SSL_DOWNLOAD is explicitly set.
+    """
+    global _SSL_DOWNLOAD_PATCHED
+    if _SSL_DOWNLOAD_PATCHED:
+        return
+
+    flag = os.getenv("ALLOW_INSECURE_SSL_DOWNLOAD", "0").strip().lower()
+    if flag not in {"1", "true", "yes", "on"}:
+        _SSL_DOWNLOAD_PATCHED = True
+        return
+
+    try:
+        import ssl
+
+        ssl._create_default_https_context = ssl._create_unverified_context
+        print(
+            "[warn] ALLOW_INSECURE_SSL_DOWNLOAD=1: "
+            "SSL verification is disabled for dataset downloads."
+        )
+    except Exception as e:
+        print(f"[warn] failed to apply insecure SSL fallback: {e}")
+    finally:
+        _SSL_DOWNLOAD_PATCHED = True
+
 
 def parse_model_name(name):
     """Parse model name into (base_model, vfls_mode, overrides).
@@ -179,6 +210,8 @@ def parse_model_name(name):
 # ---------------------------------------------------------------------------
 
 def get_dataset(name, root, image_size):
+    maybe_enable_insecure_ssl_download()
+
     tf = T.Compose([
         T.Resize((image_size, image_size)),
         T.ToTensor(),
@@ -220,8 +253,15 @@ def get_dataset(name, root, image_size):
 # ---------------------------------------------------------------------------
 
 class Generator(nn.Module):
-    def __init__(self, nz=128, ngf=64, nc=3):
+    def __init__(self, nz=128, ngf=64, nc=3, image_size=32):
         super().__init__()
+        if image_size != 32:
+            raise ValueError(
+                f"Generator is currently fixed to image_size=32 (got {image_size}). "
+                "64x64 path is reserved for future high-resolution extension."
+            )
+
+        # 1x1 -> 4 -> 8 -> 16 -> 32
         self.net = nn.Sequential(
             nn.ConvTranspose2d(nz, ngf * 8, 4, 1, 0, bias=False),
             nn.BatchNorm2d(ngf * 8),
@@ -235,8 +275,8 @@ class Generator(nn.Module):
             nn.ConvTranspose2d(ngf * 2, ngf, 4, 2, 1, bias=False),
             nn.BatchNorm2d(ngf),
             nn.ReLU(True),
-            # Output: no BatchNorm per DCGAN paper
-            nn.ConvTranspose2d(ngf, nc, 4, 2, 1, bias=False),
+            # Keep spatial size and project to RGB.
+            nn.ConvTranspose2d(ngf, nc, 3, 1, 1, bias=False),
             nn.Tanh(),
         )
 
@@ -257,7 +297,7 @@ class Discriminator(nn.Module):
             (32x32 input) with a flatten + linear head.
     """
 
-    def __init__(self, ndf=64, nc=3, use_sn=False, image_size=64):
+    def __init__(self, ndf=64, nc=3, use_sn=False, image_size=32):
         super().__init__()
 
         def conv(i, o, k, s, p):
@@ -295,11 +335,18 @@ class Discriminator(nn.Module):
             self.head = spectral_norm(linear)
             self.net = None
         else:
+            if image_size != 32:
+                raise ValueError(
+                    f"DCGAN discriminator is currently fixed to image_size=32 (got {image_size}). "
+                    "64x64 path is reserved for future high-resolution extension."
+                )
+
             layers = [
                 # Input layer: no BatchNorm per DCGAN paper
                 conv(nc, ndf, 4, 2, 1),
                 nn.LeakyReLU(0.2, inplace=True),
             ]
+
             layers += [
                 conv(ndf, ndf * 2, 4, 2, 1),
                 nn.BatchNorm2d(ndf * 2),
@@ -307,11 +354,9 @@ class Discriminator(nn.Module):
                 conv(ndf * 2, ndf * 4, 4, 2, 1),
                 nn.BatchNorm2d(ndf * 4),
                 nn.LeakyReLU(0.2, inplace=True),
-                conv(ndf * 4, ndf * 8, 4, 2, 1),
-                nn.BatchNorm2d(ndf * 8),
-                nn.LeakyReLU(0.2, inplace=True),
-                conv(ndf * 8, 1, 4, 1, 0),
+                conv(ndf * 4, 1, 4, 1, 0),
             ]
+
             self.net = nn.Sequential(*layers)
             self.features = None
             self.head = None
@@ -950,7 +995,7 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
     base_model, vfls_mode, name_overrides = parse_model_name(model_name)
 
     # ---- Build model architecture (dcgan/sngan only) ----
-    G = Generator(nz=zdim).to(device)
+    G = Generator(nz=zdim, image_size=image_size).to(device)
     G.apply(_weights_init)
 
     if base_model == "sngan":
@@ -959,9 +1004,17 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
         D = Discriminator(use_sn=False).to(device)
     D.apply(_weights_init)
 
-    # Default Adam setup for dcgan/sngan comparison.
-    opt_G = torch.optim.Adam(G.parameters(), lr=2e-4, betas=(0.5, 0.999))
-    opt_D = torch.optim.Adam(D.parameters(), lr=2e-4, betas=(0.5, 0.999))
+    # Loss/optimizer policy:
+    # - DCGAN: classic BCE + Adam(0.5, 0.999)
+    # - SNGAN: hinge + Adam(0.0, 0.9) (paper-aligned common setting)
+    if base_model == "sngan":
+        adv_loss_type = "hinge"
+        opt_G = torch.optim.Adam(G.parameters(), lr=2e-4, betas=(0.0, 0.9))
+        opt_D = torch.optim.Adam(D.parameters(), lr=2e-4, betas=(0.0, 0.9))
+    else:
+        adv_loss_type = "bce"
+        opt_G = torch.optim.Adam(G.parameters(), lr=2e-4, betas=(0.5, 0.999))
+        opt_D = torch.optim.Adam(D.parameters(), lr=2e-4, betas=(0.5, 0.999))
 
     bce = nn.BCEWithLogitsLoss()
 
@@ -1118,9 +1171,14 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 fake = G(z).detach()
                 d_real = D(real)
                 d_fake = D(fake)
-                y_real = torch.full((bs,), real_lbl, device=device)
-                y_fake = torch.full((bs,), fake_lbl, device=device)
-                d_loss = bce(d_real, y_real) + bce(d_fake, y_fake)
+
+                if adv_loss_type == "hinge":
+                    d_loss = F.relu(1.0 - d_real).mean() + F.relu(1.0 + d_fake).mean()
+                else:
+                    y_real = torch.full((bs,), real_lbl, device=device)
+                    y_fake = torch.full((bs,), fake_lbl, device=device)
+                    d_loss = bce(d_real, y_real) + bce(d_fake, y_fake)
+
                 d_loss.backward()
                 opt_D.step()
 
@@ -1140,14 +1198,22 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                     last_real_logits,
                     d_loss=float(d_loss.item())
                 )
-                target_real = torch.full((bs,), 1.0, device=device)
-                if hasattr(vfls_active_now, "generator_loss"):
-                    g_loss = vfls_active_now.generator_loss(d_fake_g, target_real)
-                else:
+
+                if adv_loss_type == "hinge":
                     logits_scaled = vfls_active_now.scale(d_fake_g)
-                    g_loss = bce(logits_scaled, target_real)
+                    g_loss = -logits_scaled.mean()
+                else:
+                    target_real = torch.full((bs,), 1.0, device=device)
+                    if hasattr(vfls_active_now, "generator_loss"):
+                        g_loss = vfls_active_now.generator_loss(d_fake_g, target_real)
+                    else:
+                        logits_scaled = vfls_active_now.scale(d_fake_g)
+                        g_loss = bce(logits_scaled, target_real)
             else:
-                g_loss = bce(d_fake_g, torch.full((bs,), 1.0, device=device))
+                if adv_loss_type == "hinge":
+                    g_loss = -d_fake_g.mean()
+                else:
+                    g_loss = bce(d_fake_g, torch.full((bs,), 1.0, device=device))
 
             g_loss.backward()
             opt_G.step()
@@ -1352,6 +1418,7 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
         "model": model_name,
         "base_model": base_model,
         "vfls_mode": vfls_mode,
+        "adversarial_loss": adv_loss_type,
         "experimental_combo": False,
         "seed": seed,
         "epochs": cfg["epochs"],

@@ -11,11 +11,13 @@
 set -euo pipefail
 
 DATA_ROOT="${1:-./data}"
+ALLOW_INSECURE_SSL_DOWNLOAD="${ALLOW_INSECURE_SSL_DOWNLOAD:-0}"
 mkdir -p "$DATA_ROOT"
 
 echo "============================================"
 echo " Dataset Downloader"
 echo " DATA_ROOT = $DATA_ROOT"
+echo " ALLOW_INSECURE_SSL_DOWNLOAD = $ALLOW_INSECURE_SSL_DOWNLOAD"
 echo "============================================"
 
 # --- 1. Torchvision auto-download datasets ---
@@ -23,6 +25,14 @@ echo ""
 echo "[1/3] Downloading torchvision datasets..."
 python3 -c "
 import torchvision
+import os
+import ssl
+
+flag = os.environ.get('ALLOW_INSECURE_SSL_DOWNLOAD', '0').strip().lower()
+if flag in ('1', 'true', 'yes', 'on'):
+    ssl._create_default_https_context = ssl._create_unverified_context
+    print('  [WARN] SSL verification disabled for dataset download (opt-in fallback).')
+
 root = '$DATA_ROOT'
 print('  -> MNIST...')
 torchvision.datasets.MNIST(root=root, train=True, download=True)
@@ -45,6 +55,11 @@ else
     echo "  Attempting torchvision download (may fail due to Google Drive limits)..."
     python3 -c "
 import torchvision, sys
+    import os, ssl
+    flag = os.environ.get('ALLOW_INSECURE_SSL_DOWNLOAD', '0').strip().lower()
+    if flag in ('1', 'true', 'yes', 'on'):
+        ssl._create_default_https_context = ssl._create_unverified_context
+        print('  [WARN] SSL verification disabled for dataset download (opt-in fallback).')
 try:
     torchvision.datasets.CelebA(root='$DATA_ROOT', split='train', download=True)
     print('  [OK] CelebA downloaded via torchvision.')
