@@ -10,12 +10,11 @@ pip install -r requirements.txt
 
 MODE="${1:-final}"
 
-# 데이터 다운로드 (없으면 자동)
-bash scripts/download_data.sh ./data
-
 if [ "$MODE" = "final" ]; then
+    CONFIG="configs/suite_config_final.json"
     echo "[MODE] Running final 84-run suite with precheck gate"
-    bash scripts/run_final.sh configs/suite_config_final.json
+    bash scripts/download_data.sh ./data --config "$CONFIG"
+    SKIP_DOWNLOAD=1 bash scripts/run_final.sh "$CONFIG"
 else
     echo "Unknown mode: $MODE (use 'final')"
     exit 1

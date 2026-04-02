@@ -19,7 +19,7 @@ if [[ ! -f "$CONFIG" ]]; then
 fi
 
 if [[ "$SKIP_DOWNLOAD" != "1" ]]; then
-  bash scripts/download_data.sh ./data
+  bash scripts/download_data.sh ./data --config "$CONFIG"
 fi
 
 STAMP="$(date +%Y%m%d_%H%M%S)"

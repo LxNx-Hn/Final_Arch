@@ -39,14 +39,16 @@ pip install -r requirements.txt
 
 ### 4) 데이터 다운로드
 ```bash
-bash scripts/download_data.sh ./data
+bash scripts/download_data.sh ./data --config configs/suite_config_final.json
 ```
 
 SSL 인증서 이슈가 있는 환경에서는 아래처럼 opt-in fallback을 사용할 수 있습니다.
 
 ```bash
-ALLOW_INSECURE_SSL_DOWNLOAD=1 bash scripts/download_data.sh ./data
+ALLOW_INSECURE_SSL_DOWNLOAD=1 bash scripts/download_data.sh ./data --config configs/suite_config_final.json
 ```
+
+위 명령은 현재 config의 `datasets` 항목에 포함된 데이터만 다운로드합니다.
 
 ### 5) 긴 실행은 tmux 권장
 ```bash
@@ -258,6 +260,7 @@ NUM_SHARDS=4 GPU_IDS=0,1,2,3 bash scripts/run_shards_onepod.sh configs/suite_con
 - shard02 -> GPU1 (precheck 생략)
 - shard03 -> GPU2 (precheck 생략)
 - shard04 -> GPU3 (precheck 생략)
+- 데이터 다운로드는 시작 시 1회만 수행되고, 샤드 실행 단계에서는 중복 다운로드를 건너뜁니다.
 
 로그는 `logs/onepod_<config>_<timestamp>/`에 저장됩니다.
 

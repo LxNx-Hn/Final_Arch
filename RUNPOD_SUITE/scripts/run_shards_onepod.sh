@@ -9,6 +9,7 @@ GPU_IDS="${GPU_IDS:-0,1,2,3}"
 PYTHON_BIN="${PYTHON_BIN:-python}"
 LOG_ROOT="${LOG_ROOT:-./logs}"
 SKIP_SPLIT="${SKIP_SPLIT:-0}"
+SKIP_DOWNLOAD="${SKIP_DOWNLOAD:-0}"
 
 if [[ ! -f "$BASE_CONFIG" ]]; then
   echo "[error] base config not found: $BASE_CONFIG"
@@ -36,6 +37,13 @@ if [[ "$SKIP_SPLIT" != "1" ]]; then
     --config "$BASE_CONFIG" \
     --num-shards "$NUM_SHARDS" \
     --split-key models
+fi
+
+if [[ "$SKIP_DOWNLOAD" != "1" ]]; then
+  echo "[prep] downloading required datasets once from ${BASE_CONFIG}"
+  bash scripts/download_data.sh ./data --config "$BASE_CONFIG"
+else
+  echo "[prep] skip dataset pre-download due to SKIP_DOWNLOAD=1"
 fi
 
 STAMP="$(date +%Y%m%d_%H%M%S)"
@@ -69,6 +77,7 @@ for idx in $(seq 1 "$NUM_SHARDS"); do
   echo "[launch] ${shard_name} gpu=${gpu} precheck=${precheck} config=${shard_cfg}"
   CUDA_VISIBLE_DEVICES="$gpu" \
   PRECHECK_SNGAN_CIFAR="$precheck" \
+  SKIP_DOWNLOAD=1 \
   MAX_PARALLEL=1 \
   bash scripts/run_final.sh "$shard_cfg" \
     > "$log_file" 2>&1 &
