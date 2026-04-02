@@ -42,12 +42,6 @@ pip install -r requirements.txt
 bash scripts/download_data.sh --config configs/suite_config_final.json
 ```
 
-SSL 인증서 이슈가 있는 환경에서는 아래처럼 opt-in fallback을 사용할 수 있습니다.
-
-```bash
-ALLOW_INSECURE_SSL_DOWNLOAD=1 bash scripts/download_data.sh --config configs/suite_config_final.json
-```
-
 위 명령은 현재 config의 `datasets` 항목에 포함된 데이터만 다운로드합니다.
 기본 데이터 경로는 `/workspace/RUNPOD_SUITE/data`입니다.
 
@@ -67,47 +61,31 @@ cd /workspace/RUNPOD_SUITE
 NUM_SHARDS=4 GPU_IDS=0,1,2,3 bash scripts/run_shards_onepod.sh configs/suite_config_final.json
 ```
 
-SSL 인증서 이슈가 있는 환경이면:
-
-```bash
-cd /workspace/RUNPOD_SUITE
-ALLOW_INSECURE_SSL_DOWNLOAD=1 NUM_SHARDS=4 GPU_IDS=0,1,2,3 bash scripts/run_shards_onepod.sh configs/suite_config_final.json
-```
+빠른 기준(현재 프로파일: image_size=32, batch_size=64):
+- SHARD_MAX_PARALLEL 미지정 기본값은 2
+- 작업이 무거워질 때(고해상도/큰 배치/메모리 압박) SHARD_MAX_PARALLEL=1 권장
+- 작업이 가벼울 때(낮은 VRAM/낮은 GPU 사용률) SHARD_MAX_PARALLEL=3까지 단계적으로 상향
+- 값은 한 번에 1단계만 바꾸고 10분 관찰 후 재조정
 
 ### 7) 실시간 진행 모니터링(단일 팟 4GPU)
 
-아래 명령은 전체 GPU 사용률과 샤드 로그 진행 상태를 5초마다 갱신해서 보여줍니다.
+모니터링은 아래 진행 상태 명령만 사용합니다.
+
+1) 진행 상태(launch/done/error)
 
 ```bash
 cd /workspace/RUNPOD_SUITE
 LOG_DIR=$(ls -dt logs/onepod_* | head -n1)
-
-while true; do
-    clear
-    echo "time: $(date '+%F %T')"
-    echo "log:  $LOG_DIR"
-    echo
-
-    nvidia-smi --query-gpu=index,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits
-    echo
-
-    DONE=$(find . -type f \( -path "./outputs_vfls_final_benchmark_shard*/runs/*/run_log.json" -o -path "./outputs_vfls_final_benchmark/runs/*/run_log.json" \) 2>/dev/null | wc -l | tr -d ' ')
-    echo "progress: ${DONE}/84"
-    echo
-
-    for f in "$LOG_DIR"/shard*.log; do
-        [ -f "$f" ] || continue
-        echo "---- $(basename "$f") ----"
-        grep -E "Epoch \[|\[launch\]|\[done\]|\[error\]" "$f" | tail -n 3
-        echo
-    done
-
-    sleep 5
-done
+tail -F "$LOG_DIR"/shard*.log
 ```
 
-중지할 때는 `Ctrl+C`를 누르면 됩니다.
-멀티팟 실행에서는 팟별 터미널에서 각각 모니터링해야 합니다.
+자주 보이는 태그 의미(간단):
+- `[launch]`: 개별 run 시작
+- `[manifest]`: 이번 shard의 실행 목록 파일 생성 완료
+- `[aggregate]`: 최종 집계 파일(`final_log.json`, `RESULTS_SUMMARY.md`) 생성 완료
+- `[done]`: 해당 shard의 실행/집계 종료
+
+`tail -F` 중지는 `Ctrl+C`를 사용합니다.
 
 ---
 
@@ -129,12 +107,6 @@ run 수 계산은 `datasets x models x seeds` 기준입니다.
 
 ```bash
 bash scripts/run_final.sh
-```
-
-인증서 이슈 환경에서 학습 시점 다운로드까지 함께 우회하려면:
-
-```bash
-ALLOW_INSECURE_SSL_DOWNLOAD=1 bash scripts/run_final.sh
 ```
 
 직접 config 지정 실행:
@@ -233,12 +205,7 @@ find . -mindepth 1 -delete
 
 현재 운영 정책은 **1팟 4GPU 고정**입니다. 멀티팟 분산 실행 문서는 유지하지 않습니다.
 
-기본 실행:
-
-```bash
-cd /workspace/RUNPOD_SUITE
-NUM_SHARDS=4 GPU_IDS=0,1,2,3 bash scripts/run_shards_onepod.sh configs/suite_config_final.json
-```
+기본 실행은 상단의 "1.6 바로 실행(단일 팟 4GPU)" 명령을 사용합니다.
 
 동작 방식:
 - shard01~04를 GPU0~3에 병렬 실행합니다.
@@ -268,3 +235,5 @@ bash scripts/package_results.sh outputs_vfls_final_benchmark
 ```bash
 SKIP_SPLIT=1 NUM_SHARDS=4 GPU_IDS=0,1,2,3 bash scripts/run_shards_onepod.sh configs/suite_config_final.json
 ```
+
+필요하면 재실행 시에도 `SHARD_MAX_PARALLEL`을 함께 지정할 수 있습니다.

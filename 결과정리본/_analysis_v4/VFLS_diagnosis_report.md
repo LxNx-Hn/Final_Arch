@@ -94,14 +94,14 @@
 
 ### 5-1. Emergency brake 유무
 - V1(단일 코드 기준): 존재
-  - `CODE/gan_vfls.py` line 200~201
+  - 초기 PoC 단일 코드 구현 기준
 - V4(RUNPOD trainer): 존재
   - `RUNPOD_SUITE/trainers/train_gan_family.py` line 462
 
 즉, "V1에만 있고 V4에 없다"가 아니라, 현재 저장소의 V4 구현에도 emergency brake는 존재함.
 
 ### 5-2. 핵심 로직 차이
-- V1 계열 (`CODE/gan_vfls.py`)
+- V1 계열 (초기 PoC 구현)
   - 기준: fake 분산 기반 `s_norm = s_mean / baseline`
   - 조건: `s_norm < tau`
   - 보조: safe-zone 비대칭 감쇠 + emergency
@@ -115,7 +115,7 @@
 - deficit 계산: `RUNPOD_SUITE/trainers/train_gan_family.py` line 439
 - 점프: line 448
 - emergency: line 462
-- V1 baseline/safe-zone/emergency: `CODE/gan_vfls.py` line 213, 226, 240, 200
+- V1 baseline/safe-zone/emergency: 초기 PoC 구현 기준
 
 ## 6) Emergency brake threshold 및 실제 발동 step 검증
 

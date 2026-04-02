@@ -34,8 +34,6 @@
   - 원고/설명/가이드 문서
 - 결과정리본/
   - 과거 버전 로그 패키지 및 버전별 정리 문서
-- CODE/
-  - 초기 PoC/보조 코드
 - RUNPOD_SUITE.zip
   - RunPod 업로드용 배포 아카이브
 
@@ -127,6 +125,14 @@
   - RUNPOD_SUITE/README.md에 "멀티팟 전용" 명시
   - 1팟 4GPU는 단일 폴더 회수로 분리 표기
 
+8. 샤드 부하 불균형(운영 관찰)
+- 증상: 4번 GPU(shard04) 조기 종료 후 나머지 shard만 장시간 실행
+- 원인: split_config.py가 models/datasets 축을 순차 등분(개수 기준)하여 run별 소요시간 편차를 흡수하지 못함
+- 후속 정책:
+  - 다음 병렬 실행부터 분할 기준을 "크기 기반 균등 분할"로 적용
+  - 모델별 예상 실행시간 가중치를 사용해 shard별 총량(est_cost)을 균등화
+  - shard 생성 직후 shard별 est_cost 합계를 로그로 출력해 사전 점검
+
 ---
 
 ## 6) 현재 파이프라인 동작 설명 (As-Is)
@@ -138,10 +144,18 @@
 
 2) 1팟 4GPU 실행
 - NUM_SHARDS=4 GPU_IDS=0,1,2,3 bash scripts/run_shards_onepod.sh configs/suite_config_final.json
+- SHARD_MAX_PARALLEL 기본값은 2로 운영
+- 작업이 무거워질 때(고해상도/큰 배치/메모리 압박)는 SHARD_MAX_PARALLEL=1로 조정 권장
+
+3) 1팟 가변 GPU 운영 체크(필수)
+- GPU 개수 변경 시 `NUM_SHARDS`와 `GPU_IDS`를 같은 기준으로 함께 수정(예: 2GPU 사용 시 `NUM_SHARDS=2 GPU_IDS=0,1`)
+- `NUM_SHARDS` 변경 시 shard를 다시 생성해야 하므로 `SKIP_SPLIT=0` 기본 유지(재사용 시에는 shard 파일 개수/번호를 직접 확인)
+- 병렬도는 `SHARD_MAX_PARALLEL`로 제어(기본 2, 메모리 압박 시 1, 여유 시 3으로 단계 조정)
 
 ### 내부 동작
 
-- split_config.py로 4 shard 생성(기본)
+ - split_config.py로 4 shard 생성(현재: 순차 등분, 개수 기준)
+ - 다음 운영 정책: 크기 기반 균등 분할로 shard별 총 est_cost 균등화
 - base config 기준 데이터 1회 다운로드
 - shard01~04를 GPU0~3에 병렬 실행
 - 각 shard 완료 후 manifest를 합쳐 merged manifest 생성
@@ -246,15 +260,18 @@
 
 ## 10) 다음 세션에서 할 일 (우선순위)
 
-1. RunPod에서 V5 final 84-run 실제 실행
-2. outputs_vfls_final_benchmark/final_log.json, RESULTS_SUMMARY.md 회수
-3. 분석 문서 갱신
+1. split_config.py 분할 전략 개선(우선)
+  - 순차 분할(개수 기준)에서 크기 기반 균등 분할(est_cost 기준)로 전환
+  - shard 생성 시 shard별 est_cost 합계 로그 출력/검증
+2. RunPod에서 V5 final 84-run 실제 실행
+3. outputs_vfls_final_benchmark/final_log.json, RESULTS_SUMMARY.md 회수
+4. 분석 문서 갱신
    - 결과정리본/버전별_실험기록_정리.md에 V5 행 추가
   - docs/Final.md의 결과/해석 섹션 업데이트(논문 톤, 최종 결과만 반영)
-4. 비교 프레임 점검
+5. 비교 프레임 점검
   - 결과정리본/시행착오 문서에 V5 결과 우선 정리
   - 이후 baseline vs VFLS vs label smoothing 비교 설계/실행
-5. 필요 시 경량 결과 패키징
+6. 필요 시 경량 결과 패키징
    - fid_samples 정리 후 package_results.sh 사용
 
 ---
@@ -262,9 +279,9 @@
 ## 11) 다음 세션에서 바로 쓰는 체크 명령
 
 - 실행
-  - NUM_SHARDS=4 GPU_IDS=0,1,2,3 bash scripts/run_shards_onepod.sh configs/suite_config_final.json
+  - 섹션 6의 "권장 실행" 명령 사용 (중복 기재 생략)
 - 진행 모니터링
-  - RUNPOD_SUITE/README.md의 "실시간 진행 모니터링(단일 팟 4GPU)" 블록 사용
+  - RUNPOD_SUITE/README.md의 "실시간 진행 모니터링(단일 팟 4GPU)" 단축 명령 사용
 - 완료 확인
   - cat outputs_vfls_final_benchmark/RESULTS_SUMMARY.md
 - 경량 회수

@@ -9,7 +9,6 @@
 
 - `RUNPOD_SUITE/`: V5 final 벤치마크 실행 스위트 (권장 실행 경로)
 - `docs/`: 원고/설명 문서
-- `CODE/`: 초기 로컬 PoC 코드(보조)
 - 루트: 배포용 압축(`RUNPOD_SUITE.zip`)과 프로젝트 메타 파일
 
 ---

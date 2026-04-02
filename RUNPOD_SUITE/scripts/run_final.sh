@@ -70,7 +70,6 @@ import sys
 
 cfg = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))
 runs_root = pathlib.Path(sys.argv[2])
-
 for dataset, model, seed in itertools.product(cfg["datasets"], cfg["models"], cfg["seeds"]):
     run_name = f"{model}__{dataset}__seed{seed}"
     out_dir = (runs_root / run_name).resolve()

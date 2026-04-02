@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 BASE_CONFIG="${1:-configs/suite_config_final.json}"
 NUM_SHARDS="${NUM_SHARDS:-4}"
 GPU_IDS="${GPU_IDS:-0,1,2,3}"
+SHARD_MAX_PARALLEL="${SHARD_MAX_PARALLEL:-2}"
 PYTHON_BIN="${PYTHON_BIN:-}"
 LOG_ROOT="${LOG_ROOT:-./logs}"
 SKIP_SPLIT="${SKIP_SPLIT:-0}"
@@ -28,6 +29,11 @@ if [[ ! -f "$BASE_CONFIG" ]]; then
 fi
 
 IFS=',' read -r -a GPUS <<< "$GPU_IDS"
+
+if ! [[ "$SHARD_MAX_PARALLEL" =~ ^[0-9]+$ ]] || [[ "$SHARD_MAX_PARALLEL" -lt 1 ]]; then
+  echo "[error] SHARD_MAX_PARALLEL must be a positive integer (got: ${SHARD_MAX_PARALLEL})"
+  exit 1
+fi
 
 if [[ "${#GPUS[@]}" -lt "$NUM_SHARDS" ]]; then
   echo "[error] GPU_IDS count (${#GPUS[@]}) must be >= NUM_SHARDS (${NUM_SHARDS})"
@@ -64,6 +70,7 @@ mkdir -p "$RUN_LOG_ROOT"
 echo "[run] base_config=${BASE_CONFIG}"
 echo "[run] num_shards=${NUM_SHARDS}"
 echo "[run] gpu_ids=${GPU_IDS}"
+echo "[run] shard_max_parallel=${SHARD_MAX_PARALLEL}"
 echo "[run] logs=${RUN_LOG_ROOT}"
 
 pids=()
@@ -85,7 +92,7 @@ for idx in $(seq 1 "$NUM_SHARDS"); do
   CUDA_VISIBLE_DEVICES="$gpu" \
   PYTHON_BIN="$PYTHON_BIN" \
   SKIP_DOWNLOAD=1 \
-  MAX_PARALLEL=1 \
+  MAX_PARALLEL="$SHARD_MAX_PARALLEL" \
   bash scripts/run_final.sh "$shard_cfg" \
     > "$log_file" 2>&1 &
 

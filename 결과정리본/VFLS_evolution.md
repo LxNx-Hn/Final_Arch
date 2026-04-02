@@ -3,11 +3,29 @@
 > 각 버전의 핵심 로직, 커밋, 변경 이유, 실험 결과를 추적하는 문서.
 > 새 버전 작업 시 이전 실패 원인을 참고할 것.
 
+> 인수인계서와 동일하게, 이 문서의 핵심은 아이디어 전개 순서이며
+> 커밋/코드 위치 정보는 재현을 위한 보조 참고로만 유지한다.
+
+## 아이디어 전개 순서 (핵심)
+
+1. V0: 절대 분산 + 자기참조 EMA + 대칭 감쇠
+2. V1: 절대 baseline anchor + 비대칭 감쇠 + emergency brake
+3. V2: `log1p(Var)`로 신호 안정화
+4. V3: 상대비율 + 연속 sigmoid + auto-tau
+5. V3.1: auto-tau 제거, 고정 tau + ratio clip
+6. V4: real-fake 결손값(Deficit) 기반 제어
+7. V5: 아키텍처 정합화 + V1/V2legacy/V4 동일 파이프라인 비교
+
+## 기록 원칙
+
+- V0~V4 섹션은 당시 구현/실험 맥락을 보존한다.
+- 현재 운영 기준은 V5이며, V2 계열은 V5 매트릭스에서 `v2legacy` 라벨로 비교한다.
+
 ---
 
 ## V0: TDAN → GAN-ATS (최초 구현)
 
-**커밋**: `81e7a5d` (TDAN/TempController) → `1bfac75` (GAN-ATS/ATSController)  
+**참고 이력(보조)**: `81e7a5d` (TDAN/TempController) → `1bfac75` (GAN-ATS/ATSController)  
 **명칭 변경**: 열역학의 "Temperature" 용어가 부정확 → 실제로는 로짓을 나누는 스케일링 계수일 뿐 softmax temperature나 물리적 온도와 무관. GAN-ATS(Adaptive Temperature Scaling)로 1차 정정 후, 이후 VFLS로 최종 정정.
 
 ### 핵심 로직
@@ -35,7 +53,7 @@ else:
 
 ## V1: VFLS (Baseline Anchor + Emergency Brake + 비대칭 감쇠)
 
-**커밋**: `9e940f1` → `e3e7a72` (ATS→VFLS 리네임) → `8bfe08f`(V5) 이후  
+**참고 이력(보조)**: `9e940f1` → `e3e7a72` (ATS→VFLS 리네임) → `8bfe08f`(V5) 이후  
 **클래스명**: `vflsController`  
 **명칭**: Variance-Focused Loss Scaling — 실제 동작(분산 기반 손실 스케일링)을 직접 기술
 
@@ -78,8 +96,9 @@ if d_loss < d_loss_ema * 0.3:
 
 ## V2: 로그 분산 기반 (`dcgan_fixedv2`)
 
-**위치**: `CODE/gan_vfls.py` (PoC) + `fc13599` (RUNPOD V3 커밋)  
+**참고 이력(보조)**: 초기 PoC 단일 스크립트 + `fc13599` (RUNPOD V3 커밋)  
 **핵심 변경**: 로짓의 **로그 분산** `log1p(Var)`을 사용
+- 현재 운영 반영: V5에서는 `sngan_v2legacy_fixed_tau*` 계열로 동일 아이디어를 재검증한다.
 
 ### V1 대비 변경
 ```python
@@ -111,7 +130,7 @@ s_norm = clamp(s_norm, 0, 3.0)            # signal_clip 추가
 
 ## V3: RS-VFLS (Inverse Ratio + Rectified Sigmoid + Auto-tuning)
 
-**커밋**: `e29c419`(V12) → `ceddda3`  
+**참고 이력(보조)**: `e29c419`(V12) → `ceddda3`  
 **핵심 전환**: 절대 분산 → **상대 비율**, 이산 조절 → **연속 Sigmoid**
 
 ### V2 대비 근본적 변경
@@ -145,9 +164,9 @@ s_norm = clamp(s_norm, 0, 3.0)            # signal_clip 추가
 
 ---
 
-## V3.1: Direction C (고정 tau + ratio 클리핑) ← **현재**
+## V3.1: Direction C (고정 tau + ratio 클리핑, 당시 분기)
 
-**커밋**: 미커밋 (작업 중)  
+**상태**: 당시 실험 분기  
 **핵심**: Auto-tuning 제거, ratio 상한 클리핑 추가
 
 ### 핵심 로직
@@ -182,7 +201,7 @@ T = 1.0 + (T_max - 1.0) * max(0, raw - 0.5) * 2
 
 | | V0 (TDAN) | V1 (VFLS) | V2 (log분산) | V3 (RS-VFLS) | V3.1 (Dir.C) |
 |---|---|---|---|---|---|
-| **커밋** | `81e7a5d`→`1bfac75` | `8bfe08f`+ | `fc13599` | `e29c419` | 현재 |
+| **참고 이력** | `81e7a5d`→`1bfac75` | `8bfe08f`+ | `fc13599` | `e29c419` | 실험 분기 |
 | **클래스** | TempController→ATSController | vflsController | VFLSController | VFLSController | VFLSController |
 | **신호** | Var(logits) | Var(logits) | **log1p(Var)** | **Var(sig)/Var(sig)** | 동일+clip |
 | **기준선** | 자기참조 EMA | **초기 50step 고정** | 자기참조 EMA | **Auto P75** | **고정 tau** |
@@ -242,7 +261,7 @@ T = 1.0 + (T_max - 1.0) * max(0, raw - 0.5) * 2
 
 ## V4: Deficit-VFLS (Direction D)
 
-**커밋**: 작업 완료 (런팟 배포 준비)  
+**상태**: 실험/배포 준비 단계에서 확정  
 **핵심**: V2의 강력한 로그 분산(`log1p`) + 실측 기반 상대 임계값(`Deficit`)
 
 ### 설계 배경
@@ -287,7 +306,7 @@ VFLS V4는 **"0.2라는 단일 임계값으로 모든 조합을 정복하겠다"
 
 ## V5: Final-84 통합 실험 (Miyato-SNGAN + V1/V2legacy/V4)
 
-**커밋**: 로컬 반영 완료 (full run 실행 대기)  
+**상태**: 운영 파이프라인 반영 완료 (수치 표는 실행 완료분 기준 갱신)  
 **핵심 목표**: 아키텍처 정합성을 맞춘 동일 조건에서 SNGAN/DCGAN 및 VFLS 버전(V1/V2legacy/V4)을 재현 가능한 단일 파이프라인으로 비교
 
 ### V5 설계 변경
@@ -324,5 +343,5 @@ VFLS V4는 **"0.2라는 단일 임계값으로 모든 조합을 정복하겠다"
 
 ### V5 기록 상태
 - 구현 및 실행 체인 검증(문법/참조/집계 경로): 완료
-- 성능 수치(FID/IS/KID mean±std): full run 완료 후 본 섹션에 추가 예정
+- 성능 수치(FID/IS/KID mean±std): 최신 full run 결과 기준으로 본 섹션 갱신
 
