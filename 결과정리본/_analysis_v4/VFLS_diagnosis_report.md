@@ -10,7 +10,7 @@
 실험 정책을 fixed-only로 정리하여, 현재 설정/코드 기준으로는 단일 VFLS 활성 경로만 사용한다.
 
 ## 1-1. config / seed 공유
-- config: `RUNPOD_SUITE/configs/suite_config_v4.json`
+- config(당시): `RUNPOD_SUITE/configs/suite_config_v4.json` (현재 config 정리 과정에서 삭제됨)
   - suite_name: `v4_deficit_benchmark` (line 2)
   - models: line 9
   - seeds: `[42, 123, 456]` (line 15)

@@ -3,9 +3,9 @@
 # Usage:
 #   bash scripts/package_results.sh <outputs_dir> [archive_name] [--light]
 # Examples:
-#   bash scripts/package_results.sh outputs_taugrid_v2legacy_v4_full
-#   bash scripts/package_results.sh outputs_taugrid_v2legacy_v4_full taugrid_full_20260402
-#   bash scripts/package_results.sh outputs_taugrid_v2legacy_v4_full --light
+#   bash scripts/package_results.sh outputs_vfls_final_benchmark
+#   bash scripts/package_results.sh outputs_vfls_final_benchmark final_20260402
+#   bash scripts/package_results.sh outputs_vfls_final_benchmark --light
 
 set -euo pipefail
 
@@ -43,15 +43,13 @@ if [ "$LIGHT" -eq 1 ]; then
     echo "[package] light mode: excluding fid_samples"
     zip -r "$ARCHIVE_PATH" \
         "$OUT_DIR" \
-        "configs/suite_config_taugrid_v2legacy_v4_screen.json" \
-        "configs/suite_config_taugrid_v2legacy_v4_full.json" \
+        "configs" \
         -x "$OUT_DIR/runs/*/fid_samples/*" \
         -x "*/__pycache__/*"
 else
     zip -r "$ARCHIVE_PATH" \
         "$OUT_DIR" \
-        "configs/suite_config_taugrid_v2legacy_v4_screen.json" \
-        "configs/suite_config_taugrid_v2legacy_v4_full.json" \
+        "configs" \
         -x "*/__pycache__/*"
 fi
 

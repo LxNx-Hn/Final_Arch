@@ -7,7 +7,9 @@ Comparison policy:
 
 Notes:
         - Non-DC/SN families are not supported in this trainer.
-        - vfls variants support both V2 and V4 controllers via model names:
+        - vfls variants support V1/V2/V4 controllers via model names:
+            dcgan_v1_fixed,
+            sngan_v1_fixed,
             dcgan_v2_fixed,
             sngan_v2_fixed,
             dcgan_v2legacy_fixed,
@@ -56,6 +58,12 @@ def _weights_init(m):
     classname = m.__class__.__name__
     if "Conv" in classname:
         nn.init.normal_(m.weight.data, 0.0, 0.02)
+        if getattr(m, "bias", None) is not None:
+            nn.init.constant_(m.bias.data, 0.0)
+    elif "Linear" in classname:
+        nn.init.normal_(m.weight.data, 0.0, 0.02)
+        if getattr(m, "bias", None) is not None:
+            nn.init.constant_(m.bias.data, 0.0)
     elif "BatchNorm" in classname:
         nn.init.normal_(m.weight.data, 1.0, 0.02)
         nn.init.constant_(m.bias.data, 0)
@@ -91,6 +99,7 @@ def parse_model_name(name):
     Examples:
         'dcgan'                -> ('dcgan', None, {})
         'sngan_fixed'          -> ('sngan', 'fixed', {})
+        'dcgan_v1_fixed'       -> ('dcgan', 'v1_fixed', {})
         'dcgan_v2_fixed'       -> ('dcgan', 'v2_fixed', {})
         'sngan_v2_fixed'       -> ('sngan', 'v2_fixed', {})
         'dcgan_v2legacy_fixed' -> ('dcgan', 'v2legacy_fixed', {})
@@ -109,6 +118,9 @@ def parse_model_name(name):
             if raw_base.endswith("_v2legacy"):
                 raw_base = raw_base[:-9]
                 final_mode = "v2legacy_" + mode
+            elif raw_base.endswith("_v1"):
+                raw_base = raw_base[:-3]
+                final_mode = "v1_" + mode
             elif raw_base.endswith("_v2"):
                 raw_base = raw_base[:-3]
                 final_mode = "v2_" + mode
@@ -237,33 +249,57 @@ class Generator(nn.Module):
 # ---------------------------------------------------------------------------
 
 class Discriminator(nn.Module):
-    """Standard DCGAN discriminator. No BatchNorm on input layer per paper."""
+    """
+    Discriminator variants.
 
-    def __init__(self, ndf=64, nc=3, use_sn=False):
+    - DCGAN path (`use_sn=False`): classic DCGAN discriminator.
+        - SNGAN path (`use_sn=True`): Miyato-2018 style stacked conv discriminator
+            (32x32 input) with a flatten + linear head.
+    """
+
+    def __init__(self, ndf=64, nc=3, use_sn=False, image_size=64):
         super().__init__()
 
         def conv(i, o, k, s, p):
-            layer = nn.Conv2d(i, o, k, s, p, bias=False)
+            # SN path follows original SNGAN convention with bias=True.
+            bias = True if use_sn else False
+            layer = nn.Conv2d(i, o, k, s, p, bias=bias)
             return spectral_norm(layer) if use_sn else layer
 
-        layers = [
-            # Input layer: no BatchNorm per DCGAN paper
-            conv(nc, ndf, 4, 2, 1),
-            nn.LeakyReLU(0.2, inplace=True),
-        ]
-
         if use_sn:
-            # SNGAN: spectral norm replaces BN entirely (Miyato 2018)
-            layers += [
-                conv(ndf, ndf * 2, 4, 2, 1),
+            # Original Miyato-2018 SN-GAN discriminator configuration assumes
+            # 32x32 input and ends with Linear(512*4*4, 1).
+            if image_size != 32:
+                raise ValueError(
+                    f"SNGAN discriminator expects image_size=32, got {image_size}."
+                )
+
+            self.features = nn.Sequential(
+                conv(nc, ndf, 3, 1, 1),
                 nn.LeakyReLU(0.2, inplace=True),
-                conv(ndf * 2, ndf * 4, 4, 2, 1),
+                conv(ndf, ndf, 4, 2, 1),
                 nn.LeakyReLU(0.2, inplace=True),
-                conv(ndf * 4, ndf * 8, 4, 2, 1),
+                conv(ndf, ndf * 2, 3, 1, 1),
                 nn.LeakyReLU(0.2, inplace=True),
-                conv(ndf * 8, 1, 4, 1, 0),
-            ]
+                conv(ndf * 2, ndf * 2, 4, 2, 1),
+                nn.LeakyReLU(0.2, inplace=True),
+                conv(ndf * 2, ndf * 4, 3, 1, 1),
+                nn.LeakyReLU(0.2, inplace=True),
+                conv(ndf * 4, ndf * 4, 4, 2, 1),
+                nn.LeakyReLU(0.2, inplace=True),
+                conv(ndf * 4, ndf * 8, 3, 1, 1),
+                nn.LeakyReLU(0.2, inplace=True),
+            )
+
+            linear = nn.Linear(ndf * 8 * 4 * 4, 1, bias=True)
+            self.head = spectral_norm(linear)
+            self.net = None
         else:
+            layers = [
+                # Input layer: no BatchNorm per DCGAN paper
+                conv(nc, ndf, 4, 2, 1),
+                nn.LeakyReLU(0.2, inplace=True),
+            ]
             layers += [
                 conv(ndf, ndf * 2, 4, 2, 1),
                 nn.BatchNorm2d(ndf * 2),
@@ -276,11 +312,16 @@ class Discriminator(nn.Module):
                 nn.LeakyReLU(0.2, inplace=True),
                 conv(ndf * 8, 1, 4, 1, 0),
             ]
-
-        self.net = nn.Sequential(*layers)
+            self.net = nn.Sequential(*layers)
+            self.features = None
+            self.head = None
 
     def forward(self, x):
-        return self.net(x).view(-1)
+        if self.net is not None:
+            return self.net(x).view(-1)
+        h = self.features(x)
+        h = h.view(h.size(0), -1)
+        return self.head(h).view(-1)
 
 
 # ---------------------------------------------------------------------------
@@ -316,8 +357,10 @@ class VFLSController:
         self._s_fake_ema = None
         self._d_loss_ema = None
         self._low_var_count = 0
+        self._last_brake_triggered = False
 
     def step(self, logits_fake, logits_real, d_loss=None):
+        self._last_brake_triggered = False
         with torch.no_grad():
             # Log-Variance (V2 heritage)
             v_fake = float(logits_fake.var().item())
@@ -358,8 +401,138 @@ class VFLSController:
 
             if d_loss < self._d_loss_ema * self.emergency_ratio:
                 self.T = self.T_max
+                self._last_brake_triggered = True
 
         return self.T, deficit, self._s_fake_ema
+
+    def scale(self, logits):
+        return logits / self.T
+
+
+class VFLSV1Controller:
+    """
+    Historical V1 controller (baseline anchor + asymmetric decay + emergency).
+
+    Signal:
+        s = Var(logits_fake)
+        s_norm = EMA(s) / baseline
+
+    Update:
+        if s_norm < tau for k steps and cooldown is satisfied:
+            T <- min(T * scale_up_factor, T_max)
+        elif s_norm > safe_zone:
+            T <- max(T * scale_down_factor, 1.0)
+
+    Emergency:
+        if d_loss < emergency_ratio * EMA(d_loss):
+            T <- T_max
+    """
+
+    def __init__(
+        self,
+        tau=0.8,
+        T_max=2.0,
+        ema_decay=0.95,
+        k=5,
+        cooldown=20,
+        scale_up_factor=1.3,
+        scale_down_factor=0.995,
+        baseline_steps=50,
+        safe_zone=1.2,
+        d_loss_ema_decay=0.95,
+        emergency_ratio=0.3,
+    ):
+        self.tau = tau
+        self.T = 1.0
+        self.T_max = T_max
+        self.ema_decay = ema_decay
+        self.k = k
+        self.cooldown = cooldown
+        self.scale_up_factor = scale_up_factor
+        self.scale_down_factor = scale_down_factor
+        self.baseline_steps = baseline_steps
+        self.safe_zone = safe_zone
+        self.d_loss_ema_decay = d_loss_ema_decay
+        self.emergency_ratio = emergency_ratio
+
+        self._s_ema = None
+        self._s_baseline = None
+        self._baseline_buffer = []
+        self._low_var_count = 0
+        self._steps_since_scale_up = cooldown
+
+        self._d_loss_ema = None
+        self._emergency_active = False
+        self._last_brake_triggered = False
+
+        self._last_s = 0.0
+        self._last_s_norm = 1.0
+
+    def step(self, logits_fake, logits_real=None, d_loss=None):
+        self._last_brake_triggered = False
+        del logits_real
+        with torch.no_grad():
+            s = float(logits_fake.var().item())
+
+        # Emergency brake (V1 behavior).
+        if d_loss is not None and d_loss > 0:
+            if self._d_loss_ema is None:
+                self._d_loss_ema = d_loss
+            self._d_loss_ema = (
+                self.d_loss_ema_decay * self._d_loss_ema
+                + (1.0 - self.d_loss_ema_decay) * d_loss
+            )
+
+            if d_loss < self._d_loss_ema * self.emergency_ratio:
+                self.T = self.T_max
+                self._emergency_active = True
+                self._last_brake_triggered = True
+                self._low_var_count = 0
+                self._last_s = s
+                self._last_s_norm = 0.0
+                return self.T, self._last_s_norm, self._s_ema
+
+            # Release emergency mode once D loss recovers sufficiently.
+            if self._emergency_active and d_loss > self._d_loss_ema * 0.6:
+                self._emergency_active = False
+
+        if self._emergency_active:
+            self._last_s = s
+            self._last_s_norm = 0.0
+            return self.T, self._last_s_norm, self._s_ema
+
+        # Absolute baseline anchor collection.
+        if self._s_baseline is None:
+            self._baseline_buffer.append(s)
+            if len(self._baseline_buffer) >= self.baseline_steps:
+                self._s_baseline = max(float(np.mean(self._baseline_buffer)), 1e-6)
+            self._last_s = s
+            self._last_s_norm = 1.0
+            return self.T, self._last_s_norm, self._s_ema
+
+        if self._s_ema is None:
+            self._s_ema = s
+        self._s_ema = self.ema_decay * self._s_ema + (1.0 - self.ema_decay) * s
+
+        s_norm = self._s_ema / (self._s_baseline + 1e-8)
+
+        if s_norm < self.tau:
+            self._low_var_count += 1
+        else:
+            self._low_var_count = 0
+
+        if self._low_var_count >= self.k and self._steps_since_scale_up >= self.cooldown:
+            self.T = min(self.T * self.scale_up_factor, self.T_max)
+            self._low_var_count = 0
+            self._steps_since_scale_up = 0
+        else:
+            if s_norm > self.safe_zone:
+                self.T = max(self.T * self.scale_down_factor, 1.0)
+            self._steps_since_scale_up += 1
+
+        self._last_s = s
+        self._last_s_norm = s_norm
+        return self.T, self._last_s_norm, self._s_ema
 
     def scale(self, logits):
         return logits / self.T
@@ -405,8 +578,10 @@ class VFLSV2Controller:
         self._low_var_count = 0
         self._last_s = 0.0
         self._last_s_norm = 1.0
+        self._last_brake_triggered = False
 
     def step(self, logits_fake, logits_real=None, d_loss=None):
+        self._last_brake_triggered = False
         del logits_real, d_loss
         with torch.no_grad():
             s_raw = float(logits_fake.var(unbiased=False).item())
@@ -476,8 +651,10 @@ class VFLSV2LegacyController:
         self._steps_since_scale_up = cooldown
         self._last_s = 0.0
         self._last_s_norm = 1.0
+        self._last_brake_triggered = False
 
     def step(self, logits_fake, logits_real=None, d_loss=None):
+        self._last_brake_triggered = False
         del logits_real, d_loss
         with torch.no_grad():
             s_raw = float(logits_fake.var(unbiased=False).item())
@@ -777,7 +954,7 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
     G.apply(_weights_init)
 
     if base_model == "sngan":
-        D = Discriminator(use_sn=True).to(device)
+        D = Discriminator(use_sn=True, image_size=image_size).to(device)
     else:
         D = Discriminator(use_sn=False).to(device)
     D.apply(_weights_init)
@@ -816,18 +993,24 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
     if vfls_mode and "vfls_tau" in name_overrides:
         if vfls_mode.startswith("v2legacy_"):
             v_params["v2legacy_tau"] = name_overrides["vfls_tau"]
+        elif vfls_mode.startswith("v1_"):
+            v_params["v1_tau"] = name_overrides["vfls_tau"]
         elif vfls_mode.startswith("v2_"):
             v_params["v2_tau"] = name_overrides["vfls_tau"]
 
     if vfls_mode and "vfls_scale_up_factor" in name_overrides:
         if vfls_mode.startswith("v2legacy_"):
             v_params["v2legacy_scale_up_factor"] = name_overrides["vfls_scale_up_factor"]
+        elif vfls_mode.startswith("v1_"):
+            v_params["v1_scale_up_factor"] = name_overrides["vfls_scale_up_factor"]
         elif vfls_mode.startswith("v2_"):
             v_params["v2_scale_up_factor"] = name_overrides["vfls_scale_up_factor"]
 
     if vfls_mode and "vfls_scale_down_factor" in name_overrides:
         if vfls_mode.startswith("v2legacy_"):
             v_params["v2legacy_scale_down_factor"] = name_overrides["vfls_scale_down_factor"]
+        elif vfls_mode.startswith("v1_"):
+            v_params["v1_scale_down_factor"] = name_overrides["vfls_scale_down_factor"]
         elif vfls_mode.startswith("v2_"):
             v_params["v2_scale_down_factor"] = name_overrides["vfls_scale_down_factor"]
     
@@ -853,6 +1036,20 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 scale_up_factor=v_params.get("v2_scale_up_factor", 1.3),
                 scale_down_factor=v_params.get("v2_scale_down_factor", 0.995),
                 signal_clip=v_params.get("v2_signal_clip", 3.0),
+            )
+        elif vfls_mode.startswith("v1_"):
+            vfls_active = VFLSV1Controller(
+                tau=v_params.get("v1_tau", v_params.get("vfls_tau", 0.8)),
+                T_max=v_params.get("v1_t_max", v_params.get("vfls_t_max", 2.0)),
+                ema_decay=v_params.get("v1_ema_decay", v_params.get("vfls_ema_decay", 0.95)),
+                k=v_params.get("v1_k", v_params.get("vfls_k", 5)),
+                cooldown=v_params.get("v1_cooldown", v_params.get("vfls_cooldown", 20)),
+                scale_up_factor=v_params.get("v1_scale_up_factor", v_params.get("vfls_scale_up_factor", 1.3)),
+                scale_down_factor=v_params.get("v1_scale_down_factor", v_params.get("vfls_scale_down_factor", 0.995)),
+                baseline_steps=v_params.get("v1_baseline_steps", 50),
+                safe_zone=v_params.get("v1_safe_zone", 1.2),
+                d_loss_ema_decay=v_params.get("v1_d_loss_ema_decay", 0.95),
+                emergency_ratio=v_params.get("v1_emergency_ratio", v_params.get("vfls_emergency_ratio", 0.3)),
             )
         else:
             vfls_active = VFLSController(
@@ -895,10 +1092,12 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
     print(f"[train] model={model_name} dataset={dataset_name} "
           f"seed={seed} epochs={cfg['epochs']} device={device}")
 
+    prev_T = 1.0
+
     # ---- Training Loop ----
     for epoch in range(cfg["epochs"]):
         vfls_active_now = None
-        if vfls_mode in ["fixed", "v2_fixed", "v2legacy_fixed", "v4_fixed"]:
+        if vfls_mode in ["fixed", "v1_fixed", "v2_fixed", "v2legacy_fixed", "v4_fixed"]:
             vfls_active_now = vfls_active
 
         epoch_total_steps = 0
@@ -962,9 +1161,13 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
             T_log = 1.0
             s_ema_log = 0.0
             deficit_log = 0.0
+            brake_active_log = False
             
             if vfls_active_now is not None:
                 T_log = vfls_active_now.T
+                brake_active_log = bool(
+                    getattr(vfls_active_now, "_last_brake_triggered", False)
+                )
                 if hasattr(vfls_active_now, "_s_fake_ema") and hasattr(vfls_active_now, "_s_real_ema"):
                     s_ema_log = vfls_active_now._s_fake_ema or 0.0
                     deficit_log = max(
@@ -975,6 +1178,21 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                     s_ema_log = vfls_active_now._s_ema or 0.0
                     # For V2 logs, Deficit column stores s_norm proxy.
                     deficit_log = float(getattr(vfls_active_now, "_last_s_norm", 0.0))
+
+            with torch.no_grad():
+                d_fake_mean_log = float(torch.sigmoid(d_fake_g.detach()).mean().item())
+                s_fake_log = math.log1p(max(float(d_fake_g.detach().var().item()), 0.0))
+                if last_real_logits is not None:
+                    s_real_log = math.log1p(max(float(last_real_logits.var().item()), 0.0))
+                else:
+                    s_real_log = 0.0
+
+            if T_log > prev_T + 1e-12:
+                t_direction = "up"
+            elif T_log < prev_T - 1e-12:
+                t_direction = "down"
+            else:
+                t_direction = "hold"
 
             if d_last <= early_stop_d_zero_threshold:
                 epoch_d_zero_steps += 1
@@ -992,7 +1210,15 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 "T": round(T_log, 6),
                 "S_ema": round(s_ema_log, 6),
                 "Deficit": round(deficit_log, 6),
+                "T_active": T_log > 1.0,
+                "T_direction": t_direction,
+                "d_fake_mean": round(d_fake_mean_log, 6),
+                "s_real": round(s_real_log, 6),
+                "s_fake": round(s_fake_log, 6),
+                "brake_active": brake_active_log,
             })
+
+            prev_T = T_log
 
             if step_i % 200 == 0:
                 print(f"  Epoch [{epoch + 1}/{cfg['epochs']}] "
@@ -1085,6 +1311,41 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                               "seed": seed, "epochs": cfg["epochs"]},
                    "steps": training_steps}, f, indent=2)
 
+    if training_steps:
+        t_values = [float(s.get("T", 1.0)) for s in training_steps]
+        t_directions = [s.get("T_direction", "hold") for s in training_steps]
+
+        non_hold_dirs = [d for d in t_directions if d in ("up", "down")]
+        t_direction_changes = 0
+        last_dir = None
+        for d in non_hold_dirs:
+            if last_dir is None:
+                last_dir = d
+                continue
+            if d != last_dir:
+                t_direction_changes += 1
+                last_dir = d
+
+        brake_trigger_count = sum(1 for s in training_steps if s.get("brake_active", False))
+
+        t_stats = {
+            "t_gt1_ratio": sum(1 for t in t_values if t > 1.0) / len(t_values),
+            "t_gt1_5_ratio": sum(1 for t in t_values if t > 1.5) / len(t_values),
+            "t_mean": sum(t_values) / len(t_values),
+            "t_max": max(t_values),
+            "t_direction_changes": t_direction_changes,
+            "brake_trigger_count": brake_trigger_count,
+        }
+    else:
+        t_stats = {
+            "t_gt1_ratio": 0.0,
+            "t_gt1_5_ratio": 0.0,
+            "t_mean": 1.0,
+            "t_max": 1.0,
+            "t_direction_changes": 0,
+            "brake_trigger_count": 0,
+        }
+
     # ---- Save run log ----
     run_log = {
         "dataset": dataset_name,
@@ -1112,6 +1373,7 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
         "pixel_precision": px_prec,
         "pixel_recall": px_rec,
         "diversity_l2": diversity,
+        "t_stats": t_stats,
         "early_stop": {
             "enabled": early_stop_enabled,
             "triggered": early_stop_triggered,

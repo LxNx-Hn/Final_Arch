@@ -229,11 +229,18 @@ T = 1.0 + (T_max - 1.0) * max(0, raw - 0.5) * 2
   변경: V2 회귀(log1p) + 상대적 결손값(Deficit = max(0, s_real - s_fake)) + 캘리브레이션 필터
   결과: **혼조세.** CIFAR-10/DCGAN은 획기적(122→50)이나, SNGAN/CIFAR는 9pt 악화됨.
         특히 MNIST/DCGAN(189→378)에서 대실패하며 **단일 임계값(0.2)의 한계 봉착.** ❌
+
+[V4 → V5] **(아키텍처 정합화 + Final84 운영화)**
+  변경: SNGAN 판별기를 Miyato-2018 32x32 구조로 교체, SN 경로 bias=True 적용,
+    VFLS V1 controller 복원, T 시계열/브레이크 로그 및 t_stats 집계 추가
+  운영: suite_config_final.json 기반 84-run(2 datasets x 14 models x 3 seeds),
+    run_final.sh의 precheck(FID 25~29) + 병렬 실행 + 자동 집계 파이프라인 확립
+  상태: 실행 인프라 정리 완료, V5 수치 결과는 full run 완료 후 업데이트
 ```
 
 ---
 
-## V4: Deficit-VFLS (Direction D) ← **Final Strategy**
+## V4: Deficit-VFLS (Direction D)
 
 **커밋**: 작업 완료 (런팟 배포 준비)  
 **핵심**: V2의 강력한 로그 분산(`log1p`) + 실측 기반 상대 임계값(`Deficit`)
@@ -275,4 +282,46 @@ VFLS V4는 **"0.2라는 단일 임계값으로 모든 조합을 정복하겠다"
 1.  **실패 원인**: 0.2라는 수치는 CIFAR-10/DCGAN의 붕괴를 막기에는 적절했으나, (상대적으로 안정한) SNGAN/CIFAR-10에게는 너무 높은 문턱($\tau$)이 되어 불필요한 노이즈를 주입함.
 2.  **데이터셋-아키텍처 상호작용**: DCGAN/MNIST(378)의 붕괴는 VFLS의 결손값 신호가 특정 해상도(64x64)와 데이터셋 특성 하에서 오히려 발산 신호를 유도할 수 있음을 시사함.
 3.  **향후 방향**: "데이터셋 불문 단일 타우" 보다는, 학습 초반 D-G의 상호 분산 수렴 속도를 추적하여 **동적으로 적응하는 하이브리드 인자와 데이터셋별 가중치**가 필수적임.
+
+---
+
+## V5: Final-84 통합 실험 (Miyato-SNGAN + V1/V2legacy/V4)
+
+**커밋**: 로컬 반영 완료 (full run 실행 대기)  
+**핵심 목표**: 아키텍처 정합성을 맞춘 동일 조건에서 SNGAN/DCGAN 및 VFLS 버전(V1/V2legacy/V4)을 재현 가능한 단일 파이프라인으로 비교
+
+### V5 설계 변경
+1. **SNGAN 판별기 정합화**
+  - Spectral Normalization 경로를 DCGAN+SN 형태에서 분리하고, Miyato-2018 32x32 판별기 구조(Conv stack + flatten + Linear head)로 교체
+  - SN 경로의 Conv/Linear에 `bias=True` 적용
+2. **VFLS V1 복원 + 3-way 비교 확장**
+  - `v1_fixed` 모드와 `tau` 파싱 경로를 복원
+  - V1/V2legacy/V4를 동일 러너에서 직접 비교 가능하도록 통합
+3. **T 시계열 로깅 강화**
+  - `training_steps`에 `T_active`, `T_direction`, `d_fake_mean`, `s_real`, `s_fake`, `brake_active` 추가
+  - `run_log`에 `t_stats`(`t_gt1_ratio`, `t_mean`, `t_max`, `t_direction_changes`, `brake_trigger_count`) 집계 추가
+4. **최종 실행 파이프라인 표준화**
+  - `suite_config_final.json` + `run_final.sh`를 기준 실행 경로로 고정
+  - precheck(`sngan+cifar10+seed42`) 통과 후 본실행, 병렬 실행 및 결과 집계 자동화
+5. **Config 표면 단순화**
+  - 레거시 config를 정리하고 final config 단일 유지
+
+### V5 실험 매트릭스
+
+| 항목 | 설정 |
+|---|---|
+| Config | `RUNPOD_SUITE/configs/suite_config_final.json` |
+| Datasets | `cifar10`, `mnist` (2개) |
+| Seeds | `42`, `123`, `456` (3개) |
+| Models | baseline 2개 + SNGAN(V1 3 + V2legacy 3 + V4 3) + DCGAN(V4 3) = 14개 |
+| 총 run 수 | 2 x 14 x 3 = **84** |
+
+### V5 실행 정책
+- 기본 실행: `bash RUNPOD_SUITE/scripts/run_final.sh`
+- precheck 목표 범위: CIFAR-10/SNGAN/seed42 기준 FID 25~29
+- precheck 미통과 시 기본 중단, 강제 실행은 `IGNORE_PRECHECK_FAIL=1`
+
+### V5 기록 상태
+- 구현 및 실행 체인 검증(문법/참조/집계 경로): 완료
+- 성능 수치(FID/IS/KID mean±std): full run 완료 후 본 섹션에 추가 예정
 
