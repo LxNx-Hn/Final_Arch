@@ -234,7 +234,7 @@ T = 1.0 + (T_max - 1.0) * max(0, raw - 0.5) * 2
   변경: SNGAN 판별기를 Miyato-2018 32x32 구조로 교체, SN 경로 bias=True 적용,
     VFLS V1 controller 복원, T 시계열/브레이크 로그 및 t_stats 집계 추가
   운영: suite_config_final.json 기반 84-run(2 datasets x 14 models x 3 seeds),
-    run_final.sh의 precheck(FID 25~29) + 병렬 실행 + 자동 집계 파이프라인 확립
+    run_shards_onepod.sh 기반 1팟 4GPU 병렬 실행 + 자동 통합 집계 파이프라인 확립
   상태: 실행 인프라 정리 완료, V5 수치 결과는 full run 완료 후 업데이트
 ```
 
@@ -302,7 +302,8 @@ VFLS V4는 **"0.2라는 단일 임계값으로 모든 조합을 정복하겠다"
   - `run_log`에 `t_stats`(`t_gt1_ratio`, `t_mean`, `t_max`, `t_direction_changes`, `brake_trigger_count`) 집계 추가
 4. **최종 실행 파이프라인 표준화**
   - `suite_config_final.json` + `run_final.sh`를 기준 실행 경로로 고정
-  - precheck(`sngan+cifar10+seed42`) 통과 후 본실행, 병렬 실행 및 결과 집계 자동화
+  - precheck 없이 본실행(병렬) 후 결과 집계 자동화
+  - 단일 팟 실행 시 `run_shards_onepod.sh`가 샤드 결과를 `outputs_vfls_final_benchmark`로 통합
 5. **Config 표면 단순화**
   - 레거시 config를 정리하고 final config 단일 유지
 
@@ -317,9 +318,9 @@ VFLS V4는 **"0.2라는 단일 임계값으로 모든 조합을 정복하겠다"
 | 총 run 수 | 2 x 14 x 3 = **84** |
 
 ### V5 실행 정책
-- 기본 실행: `bash RUNPOD_SUITE/scripts/run_final.sh`
-- precheck 목표 범위: CIFAR-10/SNGAN/seed42 기준 FID 25~29
-- precheck 미통과 시 기본 중단, 강제 실행은 `IGNORE_PRECHECK_FAIL=1`
+- 기본 실행(1팟 4GPU): `NUM_SHARDS=4 GPU_IDS=0,1,2,3 bash RUNPOD_SUITE/scripts/run_shards_onepod.sh RUNPOD_SUITE/configs/suite_config_final.json`
+- 실행 후 결과 회수: `outputs_vfls_final_benchmark` 한 폴더만 다운로드
+- 경량 회수: `fid_samples` 정리 후 `package_results.sh outputs_vfls_final_benchmark`
 
 ### V5 기록 상태
 - 구현 및 실행 체인 검증(문법/참조/집계 경로): 완료

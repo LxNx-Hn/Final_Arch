@@ -8,12 +8,15 @@
 set -euo pipefail
 
 DATA_ROOT="./data"
+DATA_ROOT_EXPLICIT="0"
 CONFIG_PATH=""
 DATASETS_CSV="${DATASETS:-}"
 ALLOW_INSECURE_SSL_DOWNLOAD="${ALLOW_INSECURE_SSL_DOWNLOAD:-0}"
+DATASET_DOWNLOAD_RETRIES="${DATASET_DOWNLOAD_RETRIES:-2}"
 
 if [[ $# -gt 0 ]] && [[ "$1" != --* ]]; then
     DATA_ROOT="$1"
+    DATA_ROOT_EXPLICIT="1"
     shift
 fi
 
@@ -41,6 +44,36 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+if [[ -n "$CONFIG_PATH" ]] && [[ ! -f "$CONFIG_PATH" ]]; then
+    echo "[error] config not found: $CONFIG_PATH"
+    exit 1
+fi
+
+if [[ "$DATA_ROOT_EXPLICIT" != "1" ]] && [[ -n "$CONFIG_PATH" ]]; then
+    DATA_ROOT="$(python3 - "$CONFIG_PATH" <<'PY'
+import json
+import pathlib
+import sys
+
+cfg_path = pathlib.Path(sys.argv[1]).resolve()
+cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+data_root_raw = pathlib.Path(str(cfg.get("data_root", "./data")))
+
+suite_root = None
+for parent in [cfg_path.parent, *cfg_path.parents]:
+    if (parent / "scripts").is_dir() and (parent / "trainers").is_dir():
+        suite_root = parent.resolve()
+        break
+
+if suite_root is None:
+    suite_root = pathlib.Path.cwd().resolve()
+
+data_root = data_root_raw if data_root_raw.is_absolute() else (suite_root / data_root_raw).resolve()
+print(str(data_root))
+PY
+)"
+fi
 
 normalize_dataset_name() {
     local raw normalized
@@ -71,10 +104,6 @@ contains_dataset() {
 }
 
 if [[ -z "$DATASETS_CSV" ]] && [[ -n "$CONFIG_PATH" ]]; then
-    if [[ ! -f "$CONFIG_PATH" ]]; then
-        echo "[error] config not found: $CONFIG_PATH"
-        exit 1
-    fi
     DATASETS_CSV="$(python3 - "$CONFIG_PATH" <<'PY'
 import json
 import pathlib
@@ -130,6 +159,7 @@ echo "============================================"
 echo " Dataset Downloader"
 echo " DATA_ROOT = $DATA_ROOT"
 echo " ALLOW_INSECURE_SSL_DOWNLOAD = $ALLOW_INSECURE_SSL_DOWNLOAD"
+echo " DATASET_DOWNLOAD_RETRIES = $DATASET_DOWNLOAD_RETRIES"
 echo " TARGET_DATASETS = ${TARGET_DATASETS[*]}"
 echo "============================================"
 
@@ -145,35 +175,94 @@ if [[ "${#TV_DATASETS[@]}" -gt 0 ]]; then
     TV_DATASETS_CSV="$(IFS=,; echo "${TV_DATASETS[*]}")"
     echo ""
     echo "[1/3] Downloading torchvision datasets..."
-    TV_DATASETS_CSV="$TV_DATASETS_CSV" python3 -c "
-import torchvision
+    TV_DATASETS_CSV="$TV_DATASETS_CSV" DATA_ROOT="$DATA_ROOT" python3 - <<'PY'
 import os
+import shutil
 import ssl
+from pathlib import Path
 
-flag = os.environ.get('ALLOW_INSECURE_SSL_DOWNLOAD', '0').strip().lower()
-if flag in ('1', 'true', 'yes', 'on'):
+import torchvision
+
+
+def cleanup_cifar10(root: Path) -> None:
+    for name in [
+        "cifar-10-batches-py",
+        "cifar-10-python.tar.gz",
+        "cifar-10-python.tar.gz.tmp",
+    ]:
+        target = root / name
+        if target.is_dir():
+            shutil.rmtree(target, ignore_errors=True)
+        elif target.exists():
+            target.unlink()
+
+
+def download_once(ds: str, root: str) -> None:
+    if ds == "mnist":
+        torchvision.datasets.MNIST(root=root, train=True, download=True)
+    elif ds == "fashion_mnist":
+        torchvision.datasets.FashionMNIST(root=root, train=True, download=True)
+    elif ds == "cifar10":
+        torchvision.datasets.CIFAR10(root=root, train=True, download=True)
+    elif ds == "svhn":
+        torchvision.datasets.SVHN(root=root, split="train", download=True)
+
+
+def validate_once(ds: str, root: str) -> int:
+    if ds == "mnist":
+        d = torchvision.datasets.MNIST(root=root, train=True, download=False)
+    elif ds == "fashion_mnist":
+        d = torchvision.datasets.FashionMNIST(root=root, train=True, download=False)
+    elif ds == "cifar10":
+        d = torchvision.datasets.CIFAR10(root=root, train=True, download=False)
+    elif ds == "svhn":
+        d = torchvision.datasets.SVHN(root=root, split="train", download=False)
+    else:
+        raise ValueError(f"Unsupported dataset for validation: {ds}")
+    _ = d[0]
+    return len(d)
+
+
+flag = os.environ.get("ALLOW_INSECURE_SSL_DOWNLOAD", "0").strip().lower()
+if flag in ("1", "true", "yes", "on"):
     ssl._create_default_https_context = ssl._create_unverified_context
-    print('  [WARN] SSL verification disabled for dataset download (opt-in fallback).')
+    print("  [WARN] SSL verification disabled for dataset download (opt-in fallback).")
 
-targets = [x for x in os.environ.get('TV_DATASETS_CSV', '').split(',') if x]
-root = '$DATA_ROOT'
+root_str = os.environ["DATA_ROOT"]
+root = Path(root_str).resolve()
+targets = [x for x in os.environ.get("TV_DATASETS_CSV", "").split(",") if x]
+retries = max(1, int(os.environ.get("DATASET_DOWNLOAD_RETRIES", "2")))
 
 for ds in targets:
-    if ds == 'mnist':
-        print('  -> MNIST...')
-        torchvision.datasets.MNIST(root=root, train=True, download=True)
-    elif ds == 'fashion_mnist':
-        print('  -> FashionMNIST...')
-        torchvision.datasets.FashionMNIST(root=root, train=True, download=True)
-    elif ds == 'cifar10':
-        print('  -> CIFAR-10...')
-        torchvision.datasets.CIFAR10(root=root, train=True, download=True)
-    elif ds == 'svhn':
-        print('  -> SVHN...')
-        torchvision.datasets.SVHN(root=root, split='train', download=True)
+    title = {
+        "mnist": "MNIST",
+        "fashion_mnist": "FashionMNIST",
+        "cifar10": "CIFAR-10",
+        "svhn": "SVHN",
+    }[ds]
+    print(f"  -> {title}...")
+    last_error = None
+    for attempt in range(1, retries + 1):
+        try:
+            download_once(ds, root_str)
+            count = validate_once(ds, root_str)
+            print(f"     [OK] {title} ready (n={count}, attempt={attempt}/{retries})")
+            last_error = None
+            break
+        except Exception as e:
+            last_error = e
+            print(f"     [WARN] {title} validation failed (attempt={attempt}/{retries}): {e}")
+            if ds == "cifar10":
+                print("     [info] cleaning CIFAR-10 artifacts and retrying...")
+                cleanup_cifar10(root)
+            if attempt == retries:
+                raise
 
-print('  [OK] Torchvision datasets ready.')
-"
+    if last_error is not None:
+        raise last_error
+
+print("  [OK] Torchvision datasets ready.")
+PY
 else
     echo ""
     echo "[1/3] Torchvision datasets skipped (not requested)"

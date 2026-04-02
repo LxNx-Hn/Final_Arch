@@ -1,6 +1,6 @@
 {
   "suite_name": "vfls_final_benchmark",
-  "data_root": "../data",
+  "data_root": "./data",
   "outputs_root": "./outputs_vfls_final_benchmark",
   "image_size": 32,
   "batch_size": 64,

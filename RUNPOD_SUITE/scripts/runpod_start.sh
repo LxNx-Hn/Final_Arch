@@ -12,8 +12,8 @@ MODE="${1:-final}"
 
 if [ "$MODE" = "final" ]; then
     CONFIG="configs/suite_config_final.json"
-    echo "[MODE] Running final 84-run suite with precheck gate"
-    bash scripts/download_data.sh ./data --config "$CONFIG"
+    echo "[MODE] Running final 84-run suite"
+    bash scripts/download_data.sh --config "$CONFIG"
     SKIP_DOWNLOAD=1 bash scripts/run_final.sh "$CONFIG"
 else
     echo "Unknown mode: $MODE (use 'final')"

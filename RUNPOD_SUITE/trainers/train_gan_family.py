@@ -82,6 +82,15 @@ def load_config(path):
     return cfg
 
 
+def infer_suite_root(cfg_path):
+    """Infer suite root by finding the ancestor that contains scripts/trainers."""
+    if cfg_path is not None:
+        for parent in [cfg_path.parent, *cfg_path.parents]:
+            if (parent / "scripts").is_dir() and (parent / "trainers").is_dir():
+                return parent.resolve()
+    return Path.cwd().resolve()
+
+
 vfls_COMPATIBLE_BASES = {
     "dcgan",
     "sngan",
@@ -225,20 +234,50 @@ def get_dataset(name, root, image_size):
     ])
 
     if name == "mnist":
-        return torchvision.datasets.MNIST(
-            root=root, train=True, download=True, transform=tf_gray)
+        try:
+            return torchvision.datasets.MNIST(
+                root=root, train=True, download=False, transform=tf_gray)
+        except Exception as e:
+            raise SystemExit(
+                "MNIST not found or corrupted. "
+                "Run: bash scripts/download_data.sh --config configs/suite_config_final.json"
+            ) from e
     if name == "fashion_mnist":
-        return torchvision.datasets.FashionMNIST(
-            root=root, train=True, download=True, transform=tf_gray)
+        try:
+            return torchvision.datasets.FashionMNIST(
+                root=root, train=True, download=False, transform=tf_gray)
+        except Exception as e:
+            raise SystemExit(
+                "FashionMNIST not found or corrupted. "
+                "Run: bash scripts/download_data.sh --config configs/suite_config_final.json"
+            ) from e
     if name == "cifar10":
-        return torchvision.datasets.CIFAR10(
-            root=root, train=True, download=True, transform=tf)
+        try:
+            return torchvision.datasets.CIFAR10(
+                root=root, train=True, download=False, transform=tf)
+        except Exception as e:
+            raise SystemExit(
+                "CIFAR-10 not found or corrupted. "
+                "Run: bash scripts/download_data.sh --config configs/suite_config_final.json"
+            ) from e
     if name == "svhn":
-        return torchvision.datasets.SVHN(
-            root=root, split="train", download=True, transform=tf)
+        try:
+            return torchvision.datasets.SVHN(
+                root=root, split="train", download=False, transform=tf)
+        except Exception as e:
+            raise SystemExit(
+                "SVHN not found or corrupted. "
+                "Run: bash scripts/download_data.sh --config configs/suite_config_final.json"
+            ) from e
     if name == "celeba":
-        return torchvision.datasets.CelebA(
-            root=root, split="train", download=True, transform=tf)
+        try:
+            return torchvision.datasets.CelebA(
+                root=root, split="train", download=False, transform=tf)
+        except Exception as e:
+            raise SystemExit(
+                "CelebA not found or corrupted. "
+                "Run: bash scripts/download_data.sh --datasets celeba"
+            ) from e
     if name == "tiny_imagenet":
         tiny_path = Path(root) / "tiny-imagenet-200" / "train"
         if not tiny_path.exists():
@@ -976,9 +1015,9 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     cfg_path = Path(cfg.get("__config_path__", "")).resolve() if cfg.get("__config_path__") else None
-    cfg_dir = cfg_path.parent if cfg_path else Path.cwd()
+    suite_root = infer_suite_root(cfg_path)
     data_root_raw = Path(cfg["data_root"])
-    data_root = data_root_raw if data_root_raw.is_absolute() else (cfg_dir / data_root_raw).resolve()
+    data_root = data_root_raw if data_root_raw.is_absolute() else (suite_root / data_root_raw).resolve()
 
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
