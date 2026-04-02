@@ -8,40 +8,24 @@
   ],
   "models": [
     "dcgan_v2legacy_fixed_tau0.2",
-    "dcgan_v2legacy_warmup_tau0.2",
     "dcgan_v4_fixed_tau0.2",
-    "dcgan_v4_warmup_tau0.2",
     "sngan_v2legacy_fixed_tau0.2",
-    "sngan_v2legacy_warmup_tau0.2",
     "sngan_v4_fixed_tau0.2",
-    "sngan_v4_warmup_tau0.2",
 
     "dcgan_v2legacy_fixed_tau0.5",
-    "dcgan_v2legacy_warmup_tau0.5",
     "dcgan_v4_fixed_tau0.5",
-    "dcgan_v4_warmup_tau0.5",
     "sngan_v2legacy_fixed_tau0.5",
-    "sngan_v2legacy_warmup_tau0.5",
     "sngan_v4_fixed_tau0.5",
-    "sngan_v4_warmup_tau0.5",
 
     "dcgan_v2legacy_fixed_tau1.0",
-    "dcgan_v2legacy_warmup_tau1.0",
     "dcgan_v4_fixed_tau1.0",
-    "dcgan_v4_warmup_tau1.0",
     "sngan_v2legacy_fixed_tau1.0",
-    "sngan_v2legacy_warmup_tau1.0",
     "sngan_v4_fixed_tau1.0",
-    "sngan_v4_warmup_tau1.0",
 
     "dcgan_v2legacy_fixed_tau1.5",
-    "dcgan_v2legacy_warmup_tau1.5",
     "dcgan_v4_fixed_tau1.5",
-    "dcgan_v4_warmup_tau1.5",
     "sngan_v2legacy_fixed_tau1.5",
-    "sngan_v2legacy_warmup_tau1.5",
-    "sngan_v4_fixed_tau1.5",
-    "sngan_v4_warmup_tau1.5"
+    "sngan_v4_fixed_tau1.5"
   ],
   "seeds": [
     42
@@ -59,7 +43,6 @@
   "vfls_t_max": 2.0,
   "vfls_ema_decay": 0.95,
   "vfls_k": 5,
-  "vfls_warmup_epochs": 5,
   "vfls_emergency_ratio": 0.3,
   "v2legacy_t_max": 2.0,
   "v2legacy_ema_decay": 0.95,
@@ -71,7 +54,6 @@
   "early_stop": {
     "enabled": true,
     "min_epoch": 8,
-    "check_after_warmup": true,
     "min_epoch_steps": 100,
     "d_loss_zero_threshold": 0.01,
     "d_loss_low_threshold": 0.03,

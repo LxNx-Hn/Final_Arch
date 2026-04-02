@@ -8,7 +8,7 @@
 
 - **`CODE/`**: VFLS V2의 핵심 알고리즘을 담은 **PoC(Proof-of-Concept)** 실험 공간입니다.
     - `gan_vfls.py`: VFLS V2 제어기가 내장된 단일 GAN 학습 메인 스크립트입니다.
-    - `run_experiments.py`: baseline, fixed, warmup의 3-arm 실험을 자동화하고 결과를 집계합니다.
+    - `run_experiments.py`: baseline, fixed의 2-arm 실험을 자동화하고 결과를 집계합니다.
     - `eval_fid.py` / `plot_beta.py`: 실험 결과 시각화 및 FID 정량 지표 측정 도구입니다.
 - **`RUNPOD_SUITE/`**: 대규모 GPU 환경(RunPod)을 위한 **벤치마크 스위트**입니다.
     - 다중 시드, 다중 데이터셋, 다양한 GAN 베이스라인(SNGAN, WGAN 등)과의 결합 비교를 수행합니다.
@@ -37,8 +37,8 @@ python CODE/gan_vfls.py --dataset mnist --no_vfls --out_dir CODE/runs_baseline
     - `--vfls_tau`: 모드 붕괴 감지 임계값 (0.8 권장)
     - `--vfls_emergency_ratio`: D loss 급락 시 비상 개입 비율 (0.3 권장)
 
-### 2. 3-Arm 실험 자동화 (`run_experiments.py`)
-baseline, fixed, warmup 세 가지 설정을 한 번에 실행하고 FID 비교표를 출력합니다.
+### 2. 2-Arm 실험 자동화 (`run_experiments.py`)
+baseline, fixed 두 가지 설정을 한 번에 실행하고 FID 비교표를 출력합니다.
 ```bash
 python CODE/run_experiments.py --datasets mnist fashion --epochs 20 --seeds 42 123
 ```

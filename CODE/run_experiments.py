@@ -1,9 +1,8 @@
-"""Automated 3-arm experiment runner for GAN-VFLS PoC.
+"""Automated 2-arm experiment runner for GAN-VFLS PoC.
 
 Arms:
     - baseline (no VFLS)
     - fixed    (VFLS with T_min=1.0, anneal=0.995)
-    - warmup   (fixed + initial warmup epochs)
 
 After completion, collects FID scores and prints aggregate tables.
 """
@@ -23,8 +22,7 @@ def run_training(*, epochs, dataset, seed, no_vfls, out_dir,
                  vfls_tau=0.8, vfls_k=5, vfls_cooldown=20,
                  vfls_scale_up_factor=1.3, vfls_scale_down_factor=0.995,
                  vfls_t_min=1.0, vfls_baseline_steps=50,
-                 vfls_safe_zone=1.2, vfls_emergency_ratio=0.3,
-                 vfls_warmup_epochs=0):
+                 vfls_safe_zone=1.2, vfls_emergency_ratio=0.3):
     """Run a single training experiment via subprocess."""
     cmd = [
         sys.executable, str(SCRIPT_DIR / "gan_vfls.py"),
@@ -41,7 +39,6 @@ def run_training(*, epochs, dataset, seed, no_vfls, out_dir,
         "--vfls_baseline_steps", str(vfls_baseline_steps),
         "--vfls_safe_zone", str(vfls_safe_zone),
         "--vfls_emergency_ratio", str(vfls_emergency_ratio),
-        "--vfls_warmup_epochs", str(vfls_warmup_epochs),
     ]
     if no_vfls:
         cmd.append("--no_vfls")
@@ -121,7 +118,7 @@ def collect_results(manifest_path: Path):
     from collections import defaultdict
     groups = defaultdict(list)
     for s in summary:
-        if s["mode"] in ("baseline", "fixed", "warmup") and s["fid"] is not None:
+        if s["mode"] in ("baseline", "fixed") and s["fid"] is not None:
             groups[(s["mode"], s["dataset"])].append(s["fid"])
 
     if groups:
@@ -146,7 +143,7 @@ def collect_results(manifest_path: Path):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Run GAN-VFLS 3-arm experiment suite")
+        description="Run GAN-VFLS 2-arm experiment suite")
     parser.add_argument("--epochs", type=int, default=20,
                         help="Training epochs per experiment")
     parser.add_argument("--seeds", type=int, nargs="+", default=[42, 123, 456],
@@ -158,8 +155,6 @@ def main():
                         help="Quick mode: run only the first seed")
     parser.add_argument("--collect_only", action="store_true",
                         help="Only collect results (skip training)")
-    parser.add_argument("--warmup_epochs", type=int, default=2,
-                        help="Warmup epochs for warmup arm")
     args = parser.parse_args()
 
     RESULTS_DIR.mkdir(exist_ok=True)
@@ -172,9 +167,9 @@ def main():
     seeds = args.seeds[:1] if args.quick else args.seeds
     experiments = []
 
-    # ---- 3-arm experiment ----
+    # ---- 2-arm experiment ----
     print("\n" + "=" * 60)
-    print("  3-ARM: baseline / fixed / warmup")
+    print("  2-ARM: baseline / fixed")
     print("=" * 60)
 
     variants = [
@@ -185,7 +180,6 @@ def main():
             "vfls_k": None,
             "vfls_t_min": None,
             "vfls_anneal_factor": None,
-            "vfls_warmup_epochs": 0,
         },
         {
             "name": "fixed",
@@ -199,21 +193,6 @@ def main():
             "vfls_baseline_steps": 50,
             "vfls_safe_zone": 1.2,
             "vfls_emergency_ratio": 0.3,
-            "vfls_warmup_epochs": 0,
-        },
-        {
-            "name": "warmup",
-            "no_vfls": False,
-            "vfls_tau": 0.8,
-            "vfls_k": 5,
-            "vfls_cooldown": 20,
-            "vfls_scale_up_factor": 1.3,
-            "vfls_scale_down_factor": 0.995,
-            "vfls_t_min": 1.0,
-            "vfls_baseline_steps": 50,
-            "vfls_safe_zone": 1.2,
-            "vfls_emergency_ratio": 0.3,
-            "vfls_warmup_epochs": args.warmup_epochs,
         },
     ]
 
@@ -237,7 +216,6 @@ def main():
                     vfls_baseline_steps=v.get("vfls_baseline_steps", 50),
                     vfls_safe_zone=v.get("vfls_safe_zone", 1.2),
                     vfls_emergency_ratio=v.get("vfls_emergency_ratio", 0.3),
-                    vfls_warmup_epochs=v.get("vfls_warmup_epochs", 0),
                 )
                 experiments.append({
                     "mode": v["name"],
@@ -253,7 +231,6 @@ def main():
                     "vfls_baseline_steps": v.get("vfls_baseline_steps"),
                     "vfls_safe_zone": v.get("vfls_safe_zone"),
                     "vfls_emergency_ratio": v.get("vfls_emergency_ratio"),
-                    "vfls_warmup_epochs": v.get("vfls_warmup_epochs"),
                 })
 
     # Save manifest

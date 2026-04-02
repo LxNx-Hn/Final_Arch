@@ -47,12 +47,12 @@ tmux new -s gan_train
 | Config 파일 | 목적 | 실행 명령 | 출력 폴더(`outputs_root`) | 예상 run 수 |
 |---|---|---|---|---:|
 | `suite_config_v4_calib.json` | (옵션) V4 캘리브레이션 스모크 테스트(짧게) | `python scripts/run_suite.py --config configs/suite_config_v4_calib.json` | `./outputs_v4_calib` | 4 |
-| `suite_config_v4.json` | (옵션) V4 단독 비교 실험(DCGAN/SNGAN, fixed/warmup) | `python scripts/run_suite.py --config configs/suite_config_v4.json` | `./outputs_v4` | 24 |
-| `suite_config_v2_v4.json` | (옵션) 현재 V2 vs V4 비교 실험 | `python scripts/run_suite.py --config configs/suite_config_v2_v4.json` | `./outputs_v2_v4` | 36 |
-| `suite_config_taugrid_v2legacy_v4_screen.json` | tau-grid 1차 스크리닝(40 epoch, seed=42, early stop) | `python scripts/run_suite.py --config configs/suite_config_taugrid_v2legacy_v4_screen.json` | `./outputs_taugrid_v2legacy_v4_screen` | 64 |
-| `suite_config_taugrid_v2legacy_v4_full.json` | tau-grid 최종 검증(100 epoch, 3 seeds, early stop) | `python scripts/run_suite.py --config configs/suite_config_taugrid_v2legacy_v4_full.json` | `./outputs_taugrid_v2legacy_v4_full` | 192 |
+| `suite_config_v4.json` | (옵션) V4 단독 비교 실험(DCGAN/SNGAN, fixed-only) | `python scripts/run_suite.py --config configs/suite_config_v4.json` | `./outputs_v4` | 12 |
+| `suite_config_v2_v4.json` | (옵션) 현재 V2 vs V4 비교 실험(fixed-only) | `python scripts/run_suite.py --config configs/suite_config_v2_v4.json` | `./outputs_v2_v4` | 18 |
+| `suite_config_taugrid_v2legacy_v4_screen.json` | tau-grid 1차 스크리닝(40 epoch, seed=42, early stop, fixed-only) | `python scripts/run_suite.py --config configs/suite_config_taugrid_v2legacy_v4_screen.json` | `./outputs_taugrid_v2legacy_v4_screen` | 32 |
+| `suite_config_taugrid_v2legacy_v4_full.json` | tau-grid 최종 검증(100 epoch, 3 seeds, early stop, fixed-only) | `python scripts/run_suite.py --config configs/suite_config_taugrid_v2legacy_v4_full.json` | `./outputs_taugrid_v2legacy_v4_full` | 96 |
 | `suite_config_baseline_full.json` | (옵션/레거시) baseline full 범위 실험 | `python scripts/run_suite.py --config configs/suite_config_baseline_full.json` | `./outputs_baseline_full` | 108 |
-| `suite_config_appendix.json` | (옵션/레거시) appendix 조합 실험 | `python scripts/run_suite.py --config configs/suite_config_appendix.json` | `./outputs_appendix` | 18 |
+| `suite_config_appendix.json` | (옵션/레거시) appendix 조합 실험(fixed-only) | `python scripts/run_suite.py --config configs/suite_config_appendix.json` | `./outputs_appendix` | 12 |
 
 run 수 계산은 `datasets x models x seeds` 기준입니다.
 
@@ -85,7 +85,6 @@ python scripts/run_suite.py --config configs/suite_config_taugrid_v2legacy_v4_fu
 - `early_stop`(tau-grid config): 붕괴 패턴 감지 시 epoch 중간 종료
 - `fid_n_samples`: screen(3000), full(10000)처럼 단계별 샘플 수를 다르게 운용
 - `artifact_policy.prune_run_dirs`: screen에서는 true로 용량 절약, full에서는 false로 로그 보존
-- `vfls_warmup_epochs`: warmup 모드에서 VFLS 적용 지연
 
 ---
 

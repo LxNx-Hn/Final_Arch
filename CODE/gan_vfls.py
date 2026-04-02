@@ -354,9 +354,7 @@ def train(args):
     # ------------------------------------------------------------------
     # Training loop
     # ------------------------------------------------------------------
-    vfls_warmup_epochs = args.vfls_warmup_epochs
     for epoch in range(1, args.epochs + 1):
-        vfls_active = None if epoch <= vfls_warmup_epochs else vfls
         for step, (real, _) in enumerate(loader):
             real = real.to(device)
             bs = real.size(0)
@@ -386,9 +384,9 @@ def train(args):
 
             # VFLS: update temperature from logits, scale for generator loss.
             # step() returns (T, s_t) — no separate variance computation needed.
-            if vfls_active is not None:
-                T, s_t = vfls_active.step(logits_fake_G.detach(), d_loss=loss_D.item())
-                logits_scaled = vfls_active.scale(logits_fake_G)
+            if vfls is not None:
+                T, s_t = vfls.step(logits_fake_G.detach(), d_loss=loss_D.item())
+                logits_scaled = vfls.scale(logits_fake_G)
             else:
                 T = 1.0
                 s_t = float(logits_fake_G.var().item())
@@ -410,8 +408,8 @@ def train(args):
             })
 
             if step % 200 == 0:
-                if vfls_active and vfls_active._s_mean is not None:
-                    s_mean_str = f"  S̄={vfls_active._s_mean:.4f}"
+                if vfls and vfls._s_mean is not None:
+                    s_mean_str = f"  S̄={vfls._s_mean:.4f}"
                 else:
                     s_mean_str = ""
                 print(
@@ -468,8 +466,6 @@ def parse_args():
                    choices=["mnist", "fashion"])
     p.add_argument("--no_vfls",       action="store_true",
                    help="Disable VFLS (baseline DCGAN)")
-    p.add_argument("--vfls_warmup_epochs", type=int, default=0,
-                   help="Number of initial epochs to run without VFLS")
 
     # VFLS hyperparameters
     p.add_argument("--vfls_tau",          type=float, default=0.8,

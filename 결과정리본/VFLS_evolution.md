@@ -65,9 +65,7 @@ if d_loss < d_loss_ema * 0.3:
 | 모델 | FID | 비고 |
 |---|---:|---|
 | sngan_fixed | **40.41** | ✅ baseline(44.20) 대비 개선 |
-| sngan_warmup | **42.32** | ✅ 소폭 개선 |
 | tdan_fixed (=dcgan_fixed) | 151.26 | ❌ 악화 |
-| tdan_warmup (=dcgan_warmup) | 280.45 | 💀 붕괴 |
 
 ### 왜 SNGAN에서 좋았나
 - D loss가 안정적 → Emergency brake 미발동 → 정상적 T 조절

@@ -8,11 +8,8 @@
   ],
   "models": [
     "dcgan_v2_fixed",
-    "dcgan_v2_warmup",
     "dcgan_v4_fixed",
-    "dcgan_v4_warmup",
-    "sngan_v4_fixed",
-    "sngan_v4_warmup"
+    "sngan_v4_fixed"
   ],
   "seeds": [
     42,
@@ -34,7 +31,6 @@
   "vfls_t_max": 2.0,
   "vfls_ema_decay": 0.95,
   "vfls_k": 5,
-  "vfls_warmup_epochs": 5,
   "vfls_emergency_ratio": 0.3,
   "v2_tau": 0.8,
   "v2_t_max": 2.0,

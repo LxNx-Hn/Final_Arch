@@ -5,43 +5,16 @@
 - 집계 요약(JSON): `결과정리본/_analysis_v4/v4_diagnostics_summary.json`
 - 간략 집계(JSON): `결과정리본/_analysis_v4/v4_diagnostics_compact.json`
 
-## 1) 버그 확인: fixed vs warmup 동일 원인
+## 1) 정책 반영: fixed-only 실험 체계
 
-### 1-1. 결과 수치 동일성 (증거)
-- `dcgan_v4_fixed`와 `dcgan_v4_warmup`가 cifar10/mnist에서 표 값이 완전히 동일
-- `sngan_v4_fixed`와 `sngan_v4_warmup`도 mnist에서 완전히 동일
+실험 정책을 fixed-only로 정리하여, 현재 설정/코드 기준으로는 단일 VFLS 활성 경로만 사용한다.
 
-근거 파일:
-- `결과정리본/_unzip_temp/outputs_v4_Tau02/outputs_v4/RESULTS_SUMMARY.md` (라인 5~8, 10~11, 17~19, 25~28)
-
-### 1-2. step 로그 동일성 (증거)
-- fixed/warmup 쌍의 `training_steps`를 seed별 비교한 결과 모두 identical=true
-- 단, `sngan_v4_warmup/cifar10`는 warmup run 디렉터리가 없음
-
-근거 파일:
-- `결과정리본/_analysis_v4/v4_diagnostics_compact.json`
-
-### 1-3. 코드 경로 확인 (핵심 버그)
-- warmup 활성 조건을 계산하는 변수는 `vfls_active_now`인데,
-- DCGAN/SNGAN 경로에서 실제 분기 조건을 `if vfls_active is not None:`로 체크해서 warmup 지연이 무시됨
-
-근거 코드:
-- warmup 계산: `RUNPOD_SUITE/trainers/train_gan_family.py` 884~888
-- 실제 G step 분기(문제): `RUNPOD_SUITE/trainers/train_gan_family.py` 1095
-- 로깅도 warmup 무시: `RUNPOD_SUITE/trainers/train_gan_family.py` 1125
-
-즉, fixed와 warmup이 사실상 같은 경로로 돌아 동일 결과가 나온 것으로 판단됨.
-
-## 1-4. config / seed 공유
+## 1-1. config / seed 공유
 - config: `RUNPOD_SUITE/configs/suite_config_v4.json`
   - suite_name: `v4_deficit_benchmark` (line 2)
   - models: line 9
   - seeds: `[42, 123, 456]` (line 15)
   - `vfls_tau=0.2` (line 31)
-  - `vfls_warmup_epochs=5` (line 35)
-
-참고:
-- manifest에는 `sngan_v4_warmup/cifar10/seed42`만 있고(라인 111~115), seed123/456 warmup-cifar run은 없음.
 
 ## 2) trajectory 로그 (step 단위) 산출물
 
@@ -175,7 +148,6 @@
 즉, "브레이크가 아예 안 켜졌다"는 결론은 사실이 아닙니다. 다만 SNGAN/CIFAR의 T 고착은 브레이크 빈도보다도 deficit 조건 지속(`deficit > tau`)과 감쇠 조건(`deficit < tau*0.5`) 미충족의 영향이 더 큽니다.
 
 ## 결론
-- fixed/warmup 동일 이슈는 재현되며, 원인은 warmup 분기 변수 미사용 버그로 판단됨.
 - 요청한 4개 실험의 step 로그/통계/분포를 파일로 산출 완료.
 - V1 vs V4 emergency 유무는 "둘 다 있음"이 현재 코드 기준 사실.
 - emergency brake threshold와 실제 발동 step/비율을 수치로 검증 완료.

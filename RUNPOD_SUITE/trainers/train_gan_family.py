@@ -8,12 +8,12 @@ Comparison policy:
 Notes:
         - Non-DC/SN families are not supported in this trainer.
         - vfls variants support both V2 and V4 controllers via model names:
-            dcgan_v2_fixed, dcgan_v2_warmup,
-            sngan_v2_fixed, sngan_v2_warmup,
-            dcgan_v2legacy_fixed, dcgan_v2legacy_warmup,
-            sngan_v2legacy_fixed, sngan_v2legacy_warmup,
-            dcgan_v4_fixed, dcgan_v4_warmup,
-            sngan_v4_fixed, sngan_v4_warmup.
+            dcgan_v2_fixed,
+            sngan_v2_fixed,
+            dcgan_v2legacy_fixed,
+            sngan_v2legacy_fixed,
+            dcgan_v4_fixed,
+            sngan_v4_fixed.
 """
 
 import argparse
@@ -94,11 +94,11 @@ def parse_model_name(name):
         'dcgan_v2_fixed'       -> ('dcgan', 'v2_fixed', {})
         'sngan_v2_fixed'       -> ('sngan', 'v2_fixed', {})
         'dcgan_v2legacy_fixed' -> ('dcgan', 'v2legacy_fixed', {})
-        'dcgan_v4_warmup'      -> ('dcgan', 'v4_warmup', {})
+        'dcgan_v4_fixed'       -> ('dcgan', 'v4_fixed', {})
         'dcgan_fixed_tau0.5'   -> ('dcgan', 'fixed', {'vfls_tau': 0.5})
     """
     # Check for vfls suffix
-    for suffix in ('_warmup', '_fixed'):
+    for suffix in ('_fixed',):
         if suffix in name:
             base, tail = name.split(suffix, 1)
             mode = suffix[1:]
@@ -126,7 +126,7 @@ def parse_model_name(name):
             if raw_base not in vfls_COMPATIBLE_BASES:
                 raise ValueError(
                     f"Model '{name}' is invalid: '{raw_base}' does not support "
-                    f"vfls suffixes (_fixed/_warmup). "
+                    f"vfls suffixes (_fixed). "
                     f"Allowed bases: {sorted(vfls_COMPATIBLE_BASES)}"
                 )
             
@@ -863,7 +863,6 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 emergency_ratio=v_params.get("vfls_emergency_ratio", 0.3),
             )
 
-    warmup_epochs = cfg.get("vfls_warmup_epochs", 5)
     n_critic = int(cfg.get("n_critic", 1))
     if v2legacy_force_n_critic is not None:
         n_critic = int(v2legacy_force_n_critic)
@@ -879,7 +878,6 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
     early_cfg = cfg.get("early_stop", {})
     early_stop_enabled = bool(early_cfg.get("enabled", False))
     early_stop_min_epoch = int(early_cfg.get("min_epoch", 8))
-    early_stop_check_after_warmup = bool(early_cfg.get("check_after_warmup", True))
     early_stop_min_epoch_steps = int(early_cfg.get("min_epoch_steps", 100))
     early_stop_d_zero_threshold = float(early_cfg.get("d_loss_zero_threshold", 0.01))
     early_stop_d_low_threshold = float(early_cfg.get("d_loss_low_threshold", 0.03))
@@ -899,11 +897,8 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
 
     # ---- Training Loop ----
     for epoch in range(cfg["epochs"]):
-        # VFLS activation: fixed = always on, warmup = on after warmup_epochs
         vfls_active_now = None
         if vfls_mode in ["fixed", "v2_fixed", "v2legacy_fixed", "v4_fixed"]:
-            vfls_active_now = vfls_active
-        elif vfls_mode in ["warmup", "v2_warmup", "v2legacy_warmup", "v4_warmup"] and epoch >= warmup_epochs:
             vfls_active_now = vfls_active
 
         epoch_total_steps = 0
@@ -1009,8 +1004,6 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
         if early_stop_enabled and epoch_total_steps >= early_stop_min_epoch_steps:
             current_epoch = epoch + 1
             gate_epoch = current_epoch >= early_stop_min_epoch
-            if early_stop_check_after_warmup:
-                gate_epoch = gate_epoch and current_epoch > warmup_epochs
 
             zero_d_ratio = epoch_d_zero_steps / max(1, epoch_total_steps)
             low_d_ratio = epoch_d_low_steps / max(1, epoch_total_steps)
@@ -1127,7 +1120,6 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
             "stop_global_step": early_stop_global_step,
             "criteria": {
                 "min_epoch": early_stop_min_epoch,
-                "check_after_warmup": early_stop_check_after_warmup,
                 "min_epoch_steps": early_stop_min_epoch_steps,
                 "d_loss_zero_threshold": early_stop_d_zero_threshold,
                 "d_loss_low_threshold": early_stop_d_low_threshold,

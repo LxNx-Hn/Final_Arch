@@ -75,7 +75,7 @@ Deficit-VFLS의 핵심은 **"즉각적 붕괴 저지(Fast Up) 및 점진적 정�
 
 ## 6. 향후 작업 (TODO)
 
-- [ ] Warmup 유지/제거 결정 (V4 Fixed vs Warmup 실험 결과 기반)
+- [ ] Fixed-only 정책 기준으로 V4 재현 실험 업데이트
 - [ ] Label Smoothing 잠금 해제 및 LS+VFLS 시너지 실험
 - [ ] 추가 데이터셋(SVHN, CelebA, Tiny-ImageNet) 베이스라인 수집
 - [ ] SNGAN + LS (VFLS 없이) 대조군 확보로 VFLS 기여도 분리

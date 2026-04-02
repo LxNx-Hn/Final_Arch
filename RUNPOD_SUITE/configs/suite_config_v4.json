@@ -8,9 +8,7 @@
   ],
   "models": [
     "dcgan_v4_fixed",
-    "dcgan_v4_warmup",
-    "sngan_v4_fixed",
-    "sngan_v4_warmup"
+    "sngan_v4_fixed"
   ],
   "seeds": [
     42,
@@ -32,7 +30,6 @@
   "vfls_t_max": 2.0,
   "vfls_ema_decay": 0.95,
   "vfls_k": 5,
-  "vfls_warmup_epochs": 5,
   "fid_n_samples": 10000,
   "artifact_policy": {
     "single_image": true,
