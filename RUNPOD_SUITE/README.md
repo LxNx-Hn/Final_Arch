@@ -69,7 +69,7 @@ NUM_SHARDS=4 GPU_IDS=0,1,2,3 bash scripts/run_shards_onepod.sh configs/suite_con
 
 ### 7) 실시간 진행 모니터링(단일 팟 4GPU)
 
-모니터링은 아래 진행 상태 명령만 사용합니다.
+모니터링은 아래 두 가지 명령을 사용합니다.
 
 1) 진행 상태(launch/done/error)
 
@@ -77,6 +77,23 @@ NUM_SHARDS=4 GPU_IDS=0,1,2,3 bash scripts/run_shards_onepod.sh configs/suite_con
 cd /workspace/RUNPOD_SUITE
 LOG_DIR=$(ls -dt logs/onepod_* | head -n1)
 tail -F "$LOG_DIR"/shard*.log
+```
+
+2) 완료/남은 작업 수 확인
+
+```bash
+cd /workspace/RUNPOD_SUITE
+PY_BIN=$(command -v python3 || command -v python)
+EXPECTED=$($PY_BIN - <<'PY'
+import json
+from pathlib import Path
+
+cfg = json.loads(Path("configs/suite_config_final.json").read_text(encoding="utf-8"))
+print(len(cfg["datasets"]) * len(cfg["models"]) * len(cfg["seeds"]))
+PY
+)
+DONE=$(find . -type f \( -path "./outputs_vfls_final_benchmark_shard*/runs/*/run_log.json" -o -path "./outputs_vfls_final_benchmark/runs/*/run_log.json" \) 2>/dev/null | wc -l | tr -d ' ')
+echo "progress: ${DONE}/${EXPECTED}  remaining: $((EXPECTED-DONE))"
 ```
 
 자주 보이는 태그 의미(간단):
