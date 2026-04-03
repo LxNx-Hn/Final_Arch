@@ -15,6 +15,8 @@
 5. V3.1: auto-tau 제거, 고정 tau + ratio clip
 6. V4: real-fake 결손값(Deficit) 기반 제어
 7. V5: 아키텍처 정합화 + V1/V2legacy/V4 동일 파이프라인 비교
+8. V5A: 이중 EMA delta로 D 학습 vs 모드 붕괴 구분 시도
+9. V5B: logit 분산 공간의 s_fake/s_real ratio로 포화 없는 상대적 다양성 감지
 
 ## 기록 원칙
 
@@ -919,4 +921,149 @@ $$
   - 로그 실증 상태: **보류** (CIFAR에서는 설명력 상승, MNIST에서는 비일관)
 
 주의: 위 문헌 매핑은 "이론 출처"를 명시한 것이며, 본 저장소의 성능 우월성 주장은 오직 V5 내부 로그 검증값으로만 확정한다.
+
+---
+
+## V5A: delta-VFLS (이중 EMA 변화율 기반)
+
+**상태**: 구현 완료, 실행 대기  
+**구현 위치**: `RUNPOD_SUITE/trainers/train_gan_family.py` — `VFLSV5AController`  
+**실험 config**: `RUNPOD_SUITE/configs/suite_config_v5.json`
+
+### 설계 배경
+
+V4의 근본 문제: `deficit = s_real_ema - s_fake_ema`는 D의 자연 학습(s_real 증가)과 모드 붕괴(s_fake 감소)를 구별하지 못한다.
+
+MNIST 베이스라인 trajectory (실측):
+
+- s_real: epoch 0(0.36) → epoch 99(0.51) 지속 상승 (D 학습 때문)
+- s_fake: epoch 0(0.29) → epoch 30(0.21) 감소 후 0.23~0.24 안정
+- delta(s_fake): -0.065~+0.053 사이 노이즈 수준 진동
+
+V5A 접근: s_fake의 **절대값**이 아닌 **변화율(delta)**로 붕괴 감지. s_real과 독립적.
+
+### 핵심 로직
+
+```python
+s_fake      = log1p(Var(logits_fake))
+fast_ema    = EMA(s_fake, decay=0.95)   # 단기 추세
+slow_ema    = EMA(s_fake, decay=0.99)   # 장기 기준선
+delta       = fast_ema - slow_ema       # MACD 방식
+
+# delta < 0: 단기가 장기보다 낮음 = 하락 추세
+# delta ≈ 0: fast ≈ slow = 안정
+if delta < -tau for k consecutive steps:
+    T <- min(T * 1.3, T_max)
+else:
+    T <- max(T * 0.995, 1.0)
+
+# Emergency brake (V1/V2/V4 공통)
+if d_loss < d_loss_ema * 0.3: T = T_max
+```
+
+### 이중 EMA를 쓴 이유
+
+단일 EMA의 `delta = ema[t] - ema[t-1]` 방식은 배치 분산 노이즈가 EMA를 거친 후에도 delta에 직접 전달된다.
+이중 EMA(fast=0.95, slow=0.99)는 두 EMA 모두 스무딩되어 있어 스텝 간 노이즈를 억제한다.
+안정 구간에서 `fast ≈ slow → delta ≈ 0`이므로 오개입이 구조적으로 억제된다.
+
+### 실험 설계
+
+| 모델명 | tau | 의도 |
+|---|---|---|
+| sngan_v5a_fixed_tau0.005 | 0.005 | 보수적 (작은 하락만 감지) |
+| sngan_v5a_fixed_tau0.010 | 0.010 | 중간 |
+| sngan_v5a_fixed_tau0.020 | 0.020 | 적극적 |
+
+- tau 스케일: fast-slow 차이값은 s_fake 절대 변화량보다 작으므로 0.005~0.020 범위가 적합 (단, 실험 후 재조정 필요)
+
+### 로깅
+
+- `Deficit` 컬럼 = delta (음수 가능, 하락 시 음수)
+- `S_ema` 컬럼 = fast_ema (s_fake 단기 추세)
+
+### 결과
+
+실행 대기 중. 베이스라인 비교 기준:
+
+- sngan baseline: CIFAR FID 26.90 ± 0.66, MNIST FID 13.66 ± 3.17
+
+---
+
+## V5B: ratio-VFLS (logit 분산 공간 상대 비율)
+
+**상태**: 구현 완료, 실행 대기  
+**구현 위치**: `RUNPOD_SUITE/trainers/train_gan_family.py` — `VFLSV5BController`  
+**실험 config**: `RUNPOD_SUITE/configs/suite_config_v5.json`
+
+### 설계 배경
+
+V4는 `deficit = max(0, s_real - s_fake)` 절대값 기반이라 단일 tau로 두 데이터셋을 커버하기 어렵다.
+V3은 sigmoid 공간 ratio를 사용했으나 포화 문제와 auto-tau 버그로 실패했다.
+
+V5B 접근: **logit 분산 공간**에서 `ratio = s_fake_ema / s_real_ema`로 G의 상대적 다양성 측정.
+
+- sigmoid 공간이 아니므로 포화 없음
+- SN 환경(logit이 작고 안정)에서 ratio가 의미 있는 값을 가짐
+
+### MNIST/CIFAR 안정 ratio 실측 (V5 trajectory 기준)
+
+| 데이터셋 | 안정 ratio 범위 | 비고 |
+|---|---|---|
+| MNIST | 0.44~0.51 | epoch 30~99 평균 ~0.46 |
+| CIFAR | ~0.63 | s_fake(0.161)/s_real(0.257) 기준 |
+
+이 수치가 tau 설계의 직접 근거다.
+
+### 핵심 로직
+
+```python
+s_fake  = log1p(Var(logits_fake))
+s_real  = log1p(Var(logits_real))
+# 두 신호 모두 EMA
+ratio   = s_fake_ema / (s_real_ema + 1e-8)
+
+if ratio < tau for k consecutive steps:
+    T <- min(T * 1.3, T_max)
+else:
+    T <- max(T * 0.995, 1.0)
+
+# Emergency brake
+if d_loss < d_loss_ema * 0.3: T = T_max
+```
+
+### 실험 설계 및 tau 근거
+
+| 모델명 | tau | 대상 데이터셋 | 근거 |
+|---|---|---|---|
+| sngan_v5b_fixed_tau0.35 | 0.35 | MNIST | 안정 구간 하한(0.44) 아래 → 과잉 붕괴 시만 개입 |
+| sngan_v5b_fixed_tau0.40 | 0.40 | MNIST | 안정 구간 하한 근처 → 보수적 개입 |
+| sngan_v5b_fixed_tau0.50 | 0.50 | CIFAR | 안정 구간(0.63) 아래 → 중간 |
+| sngan_v5b_fixed_tau0.55 | 0.55 | CIFAR | 안정 구간 하한 근처 → 보수적 |
+| sngan_v5b_fixed_tau0.60 | 0.60 | CIFAR | 안정 구간 직전 → 적극적 개입 |
+
+tau=0.30~0.40은 CIFAR ratio(~0.63)보다 낮으므로 CIFAR에서 사실상 비활성 → 제외.
+
+### V3과의 차이
+
+| 항목 | V3 | V5B |
+|---|---|---|
+| ratio 공간 | sigmoid 출력 분산 | logit 분산 |
+| 포화 여부 | sigmoid → [0,1] 포화 | log1p(Var) → 포화 없음 |
+| tau 설정 | auto-tuning (초기 폭주) | 고정 + trajectory 기반 캘리브레이션 |
+| 제어 방식 | 연속 sigmoid | 이산 ×1.3 (V2 스타일) |
+
+### 알려진 한계
+
+데이터셋마다 안정 ratio가 다르므로 "단일 tau로 모든 데이터셋 커버"는 현재 불가능.
+이번 실험에서 MNIST용 tau와 CIFAR용 tau를 동시에 실험해 각각의 유효 범위를 확인한다.
+
+### 로깅
+
+- `Deficit` 컬럼 = ratio (항상 양수, 0~∞)
+- `S_ema` 컬럼 = s_fake_ema
+
+### 결과
+
+실행 대기 중.
 

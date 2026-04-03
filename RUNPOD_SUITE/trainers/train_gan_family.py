@@ -7,7 +7,7 @@ Comparison policy:
 
 Notes:
         - Non-DC/SN families are not supported in this trainer.
-        - vfls variants support V1/V2/V4 controllers via model names:
+        - vfls variants support V1/V2/V4/V5A/V5B controllers via model names:
             dcgan_v1_fixed,
             sngan_v1_fixed,
             dcgan_v2_fixed,
@@ -15,7 +15,9 @@ Notes:
             dcgan_v2legacy_fixed,
             sngan_v2legacy_fixed,
             dcgan_v4_fixed,
-            sngan_v4_fixed.
+            sngan_v4_fixed,
+            sngan_v5a_fixed,
+            sngan_v5b_fixed.
 """
 
 import argparse
@@ -167,6 +169,12 @@ def parse_model_name(name):
             elif raw_base.endswith("_v4"):
                 raw_base = raw_base[:-3]
                 final_mode = "v4_" + mode
+            elif raw_base.endswith("_v5a"):
+                raw_base = raw_base[:-4]
+                final_mode = "v5a_" + mode
+            elif raw_base.endswith("_v5b"):
+                raw_base = raw_base[:-4]
+                final_mode = "v5b_" + mode
 
             # Valid forms: <base><suffix> or <base><suffix>_<modifiers>
             if tail and not tail.startswith('_'):
@@ -775,6 +783,216 @@ class VFLSV2LegacyController:
         return self.T * F.binary_cross_entropy_with_logits(logits / self.T, target)
 
 
+class VFLSV5AController:
+    """
+    V5A: 이중 EMA(fast/slow) 차이로 s_fake 하락 추세 감지.
+
+    Signal:
+        s_fake      = log1p(Var(logits_fake))
+        fast_ema    = EMA(s_fake, decay=ema_decay_fast)   # 단기 추세
+        slow_ema    = EMA(s_fake, decay=ema_decay_slow)   # 장기 기준선
+        delta       = fast_ema - slow_ema
+
+    해석:
+        delta < 0  → 단기 추세가 장기 기준보다 낮음 = 하락 추세
+        delta ≈ 0  → 안정 (fast ≈ slow)
+        delta > 0  → 회복 중
+
+    Update:
+        if delta < -tau for k consecutive steps: T <- min(T * scale_up_factor, T_max)
+        else (delta >= -tau):                    T <- max(T * scale_down_factor, 1.0)
+
+    Emergency:
+        if d_loss < emergency_ratio * EMA(d_loss): T <- T_max
+
+    로깅: _s_fake_ema = fast_ema (S_ema 컬럼), _last_signal = delta (Deficit 컬럼)
+    """
+
+    def __init__(
+        self,
+        tau=0.01,
+        T_max=2.0,
+        ema_decay_fast=0.95,
+        ema_decay_slow=0.99,
+        k=5,
+        scale_up_factor=1.3,
+        scale_down_factor=0.995,
+        emergency_ratio=0.3,
+    ):
+        self.tau = tau
+        self.T = 1.0
+        self.T_max = T_max
+        self.ema_decay_fast = ema_decay_fast
+        self.ema_decay_slow = ema_decay_slow
+        self.k = k
+        self.scale_up_factor = scale_up_factor
+        self.scale_down_factor = scale_down_factor
+        self.emergency_ratio = emergency_ratio
+
+        self._s_fake_ema_fast = None  # fast EMA (단기)
+        self._s_fake_ema_slow = None  # slow EMA (장기 기준선)
+        self._s_fake_ema = None       # fast EMA alias (로깅 호환)
+        self._d_loss_ema = None
+        self._low_var_count = 0
+        self._last_brake_triggered = False
+        self._last_signal = 0.0  # 마지막 delta 값 (로깅용)
+
+    def step(self, logits_fake, logits_real=None, d_loss=None):
+        self._last_brake_triggered = False
+        with torch.no_grad():
+            v_fake = float(logits_fake.var().item())
+            s_fake = math.log1p(max(v_fake, 0.0))
+
+        # 워밍업: 두 EMA 모두 현재 값으로 초기화 → delta = 0
+        if self._s_fake_ema_fast is None:
+            self._s_fake_ema_fast = s_fake
+            self._s_fake_ema_slow = s_fake
+            self._s_fake_ema = s_fake
+            self._last_signal = 0.0
+            return self.T, 0.0, self._s_fake_ema
+
+        self._s_fake_ema_fast = (
+            self.ema_decay_fast * self._s_fake_ema_fast
+            + (1.0 - self.ema_decay_fast) * s_fake
+        )
+        self._s_fake_ema_slow = (
+            self.ema_decay_slow * self._s_fake_ema_slow
+            + (1.0 - self.ema_decay_slow) * s_fake
+        )
+        self._s_fake_ema = self._s_fake_ema_fast  # 로깅 호환 alias
+
+        delta = self._s_fake_ema_fast - self._s_fake_ema_slow
+        self._last_signal = delta
+
+        if delta < -self.tau:
+            self._low_var_count += 1
+        else:
+            self._low_var_count = 0
+
+        if self._low_var_count >= self.k:
+            self.T = min(self.T * self.scale_up_factor, self.T_max)
+        else:
+            # delta >= -tau: 안정 또는 회복 → 비대칭 감쇠
+            self.T = max(self.T * self.scale_down_factor, 1.0)
+
+        # Emergency brake
+        if d_loss is not None:
+            if self._d_loss_ema is None:
+                self._d_loss_ema = d_loss
+            else:
+                self._d_loss_ema = 0.9 * self._d_loss_ema + 0.1 * d_loss
+            if d_loss < self._d_loss_ema * self.emergency_ratio:
+                self.T = self.T_max
+                self._last_brake_triggered = True
+
+        return self.T, delta, self._s_fake_ema
+
+    def scale(self, logits):
+        return logits / self.T
+
+
+class VFLSV5BController:
+    """
+    V5B: s_fake/s_real ratio로 G의 상대적 다양성 감지.
+
+    Signal:
+        s_fake = log1p(Var(logits_fake))
+        s_real = log1p(Var(logits_real))
+        ratio  = s_fake_ema / (s_real_ema + 1e-8)
+
+    Update:
+        if ratio < tau for k consecutive steps: T <- min(T * scale_up_factor, T_max)
+        else (ratio >= tau):                    T <- max(T * scale_down_factor, 1.0)
+
+    Emergency:
+        if d_loss < emergency_ratio * EMA(d_loss): T <- T_max
+
+    V3와의 차이: sigmoid 공간이 아닌 logit 분산 공간의 ratio → 포화 없음.
+    MNIST 베이스라인 안정 구간 기준: ratio ~0.44~0.51
+    tau 후보: 0.30 / 0.35 / 0.40
+    """
+
+    def __init__(
+        self,
+        tau=0.35,
+        T_max=2.0,
+        ema_decay=0.95,
+        k=5,
+        scale_up_factor=1.3,
+        scale_down_factor=0.995,
+        emergency_ratio=0.3,
+    ):
+        self.tau = tau
+        self.T = 1.0
+        self.T_max = T_max
+        self.ema_decay = ema_decay
+        self.k = k
+        self.scale_up_factor = scale_up_factor
+        self.scale_down_factor = scale_down_factor
+        self.emergency_ratio = emergency_ratio
+
+        self._s_fake_ema = None
+        self._s_real_ema = None
+        self._d_loss_ema = None
+        self._low_var_count = 0
+        self._last_brake_triggered = False
+        self._last_signal = 0.0  # holds last ratio for logging
+
+    def step(self, logits_fake, logits_real=None, d_loss=None):
+        self._last_brake_triggered = False
+        with torch.no_grad():
+            v_fake = float(logits_fake.var().item())
+            s_fake = math.log1p(max(v_fake, 0.0))
+            if logits_real is not None:
+                v_real = float(logits_real.var().item())
+                s_real = math.log1p(max(v_real, 0.0))
+            else:
+                s_real = 1.0  # fallback (should not occur in normal training)
+
+        # Warm-up: first call initializes EMAs
+        if self._s_fake_ema is None:
+            self._s_fake_ema = s_fake
+            self._s_real_ema = s_real
+            ratio = self._s_fake_ema / (self._s_real_ema + 1e-8)
+            self._last_signal = ratio
+            return self.T, ratio, self._s_fake_ema
+
+        self._s_fake_ema = (
+            self.ema_decay * self._s_fake_ema + (1.0 - self.ema_decay) * s_fake
+        )
+        self._s_real_ema = (
+            self.ema_decay * self._s_real_ema + (1.0 - self.ema_decay) * s_real
+        )
+        ratio = self._s_fake_ema / (self._s_real_ema + 1e-8)
+        self._last_signal = ratio
+
+        if ratio < self.tau:
+            self._low_var_count += 1
+        else:
+            self._low_var_count = 0
+
+        if self._low_var_count >= self.k:
+            self.T = min(self.T * self.scale_up_factor, self.T_max)
+        else:
+            # ratio >= tau: G 다양성 충분 → asymmetric decay
+            self.T = max(self.T * self.scale_down_factor, 1.0)
+
+        # Emergency brake
+        if d_loss is not None:
+            if self._d_loss_ema is None:
+                self._d_loss_ema = d_loss
+            else:
+                self._d_loss_ema = 0.9 * self._d_loss_ema + 0.1 * d_loss
+            if d_loss < self._d_loss_ema * self.emergency_ratio:
+                self.T = self.T_max
+                self._last_brake_triggered = True
+
+        return self.T, ratio, self._s_fake_ema
+
+    def scale(self, logits):
+        return logits / self.T
+
+
 # ---------------------------------------------------------------------------
 # FID Sample Export
 # ---------------------------------------------------------------------------
@@ -1089,6 +1307,10 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
             v_params["v1_tau"] = name_overrides["vfls_tau"]
         elif vfls_mode.startswith("v2_"):
             v_params["v2_tau"] = name_overrides["vfls_tau"]
+        elif vfls_mode.startswith("v5a_"):
+            v_params["v5a_tau"] = name_overrides["vfls_tau"]
+        elif vfls_mode.startswith("v5b_"):
+            v_params["v5b_tau"] = name_overrides["vfls_tau"]
 
     if vfls_mode and "vfls_scale_up_factor" in name_overrides:
         if vfls_mode.startswith("v2legacy_"):
@@ -1143,6 +1365,27 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 d_loss_ema_decay=v_params.get("v1_d_loss_ema_decay", 0.95),
                 emergency_ratio=v_params.get("v1_emergency_ratio", v_params.get("vfls_emergency_ratio", 0.3)),
             )
+        elif vfls_mode.startswith("v5a_"):
+            vfls_active = VFLSV5AController(
+                tau=v_params.get("v5a_tau", v_params.get("vfls_tau", 0.01)),
+                T_max=v_params.get("v5a_t_max", v_params.get("vfls_t_max", 2.0)),
+                ema_decay_fast=v_params.get("v5a_ema_decay_fast", v_params.get("vfls_ema_decay", 0.95)),
+                ema_decay_slow=v_params.get("v5a_ema_decay_slow", 0.99),
+                k=v_params.get("v5a_k", v_params.get("vfls_k", 5)),
+                scale_up_factor=v_params.get("v5a_scale_up_factor", 1.3),
+                scale_down_factor=v_params.get("v5a_scale_down_factor", 0.995),
+                emergency_ratio=v_params.get("v5a_emergency_ratio", v_params.get("vfls_emergency_ratio", 0.3)),
+            )
+        elif vfls_mode.startswith("v5b_"):
+            vfls_active = VFLSV5BController(
+                tau=v_params.get("v5b_tau", v_params.get("vfls_tau", 0.35)),
+                T_max=v_params.get("v5b_t_max", v_params.get("vfls_t_max", 2.0)),
+                ema_decay=v_params.get("v5b_ema_decay", v_params.get("vfls_ema_decay", 0.95)),
+                k=v_params.get("v5b_k", v_params.get("vfls_k", 5)),
+                scale_up_factor=v_params.get("v5b_scale_up_factor", 1.3),
+                scale_down_factor=v_params.get("v5b_scale_down_factor", 0.995),
+                emergency_ratio=v_params.get("v5b_emergency_ratio", v_params.get("vfls_emergency_ratio", 0.3)),
+            )
         else:
             vfls_active = VFLSController(
                 tau=v_params.get("vfls_tau", 0.2),
@@ -1189,7 +1432,8 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
     # ---- Training Loop ----
     for epoch in range(cfg["epochs"]):
         vfls_active_now = None
-        if vfls_mode in ["fixed", "v1_fixed", "v2_fixed", "v2legacy_fixed", "v4_fixed"]:
+        if vfls_mode in ["fixed", "v1_fixed", "v2_fixed", "v2legacy_fixed", "v4_fixed",
+                         "v5a_fixed", "v5b_fixed"]:
             vfls_active_now = vfls_active
 
         epoch_total_steps = 0
@@ -1273,7 +1517,11 @@ def train_one(cfg, dataset_name, model_name, seed, out_dir):
                 brake_active_log = bool(
                     getattr(vfls_active_now, "_last_brake_triggered", False)
                 )
-                if hasattr(vfls_active_now, "_s_fake_ema") and hasattr(vfls_active_now, "_s_real_ema"):
+                if isinstance(vfls_active_now, (VFLSV5AController, VFLSV5BController)):
+                    # V5A: Deficit = delta_s_fake, V5B: Deficit = ratio
+                    s_ema_log = vfls_active_now._s_fake_ema or 0.0
+                    deficit_log = float(getattr(vfls_active_now, "_last_signal", 0.0))
+                elif hasattr(vfls_active_now, "_s_fake_ema") and hasattr(vfls_active_now, "_s_real_ema"):
                     s_ema_log = vfls_active_now._s_fake_ema or 0.0
                     deficit_log = max(
                         0.0,

@@ -1,0 +1,40 @@
+{
+  "suite_name": "vfls_v5_benchmark",
+  "data_root": "./data",
+  "outputs_root": "./outputs_vfls_v5_benchmark",
+  "image_size": 32,
+  "batch_size": 64,
+  "epochs": 100,
+  "num_workers": 4,
+  "fid_n_samples": 10000,
+  "n_critic": 1,
+  "seeds": [42, 123, 456],
+  "models": [
+    "sngan_v5a_fixed_tau0.005",
+    "sngan_v5a_fixed_tau0.010",
+    "sngan_v5a_fixed_tau0.020",
+    "sngan_v5b_fixed_tau0.35",
+    "sngan_v5b_fixed_tau0.40",
+    "sngan_v5b_fixed_tau0.50",
+    "sngan_v5b_fixed_tau0.55",
+    "sngan_v5b_fixed_tau0.60"
+  ],
+  "datasets": ["cifar10", "mnist"],
+  "label_smoothing": {"enabled": false},
+  "early_stop": {
+    "enabled": true,
+    "min_epoch": 8,
+    "min_epoch_steps": 100,
+    "d_loss_zero_threshold": 0.01,
+    "d_loss_low_threshold": 0.03,
+    "t_high_threshold": 1.95,
+    "zero_d_ratio_stop": 0.6,
+    "low_d_ratio_stop": 0.85,
+    "high_t_ratio_stop": 0.85
+  },
+  "artifact_policy": {
+    "single_image": true,
+    "single_log": true,
+    "prune_run_dirs": false
+  }
+}

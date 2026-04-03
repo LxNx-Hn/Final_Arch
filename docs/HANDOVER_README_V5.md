@@ -7,7 +7,7 @@
 
 ## 1) 한 줄 요약
 
-현재 저장소는 V5 final 84-run 수집 및 심층 분석까지 완료된 상태이며, 다음 단계는 제어 안정성 개선 실험과 문서/집계 포맷 고도화이다.
+V5 final 84-run 수집·분석 완료 후, V5A(이중 EMA delta 기반)·V5B(ratio 기반) 컨트롤러를 구현하고 48-run 벤치마크 설정(suite_config_v5.json)을 완성한 상태이다. 다음 단계는 RunPod에서 48-run 실행 및 결과 분석이다.
 
 ### 1-1) V5 로그 감사 요약 (간략)
 
@@ -20,15 +20,22 @@
 
 ## 2) 현재 상태 스냅샷
 
+### V5 Final (완료)
 - 기준 실행 프로파일: RUNPOD_SUITE/configs/suite_config_final.json
 - 실행 방식(권장): 1팟 4GPU
 - 회수 방식(권장): outputs_vfls_final_benchmark 단일 폴더
-- 압축 파일: RUNPOD_SUITE.zip 최신 재생성 완료
 - 분석 산출물: 결과정리본/V5로그/V5_로그전체_심층분석.md
 - 저장소 정리 상태:
-  - RUNPOD_SUITE/configs/shards = final shard 4개만 유지
-  - RUNPOD_SUITE/logs = 비어 있음(임시/스모크 로그 정리 완료)
-  - RUNPOD_SUITE/outputs = 비어 있음(임시/스모크 출력 정리 완료)
+  - RUNPOD_SUITE/configs/shards = final shard 4개만 유지 (suite_config_final.json 기준)
+  - RUNPOD_SUITE/logs = 비어 있음
+  - RUNPOD_SUITE/outputs = 비어 있음
+
+### V5A/V5B 실험 (구현 완료, 실행 대기)
+- 구현 파일: RUNPOD_SUITE/trainers/train_gan_family.py (VFLSV5AController, VFLSV5BController 추가)
+- 실험 config: RUNPOD_SUITE/configs/suite_config_v5.json
+- 실험 매트릭스: 8모델 × 2데이터셋 × 3시드 = 48 run
+- 압축 파일: RUNPOD_SUITE.zip 재생성 필요 (변경사항 반영 전)
+- 상태: RunPod 실행 대기 중
 
 ---
 
@@ -83,8 +90,16 @@
   - SNGAN 판별기 정합화(Miyato 32x32)
   - V1/V2legacy/V4 동시 비교
   - 1팟 4GPU 샤딩 및 최종 통합 집계
+- V5A (delta-VFLS): 이중 EMA(fast=0.95, slow=0.99) 차이(delta)로 s_fake 하락 추세 감지
+  - V4의 "D 자연 학습 vs 모드 붕괴 구분 불가" 문제를 delta 신호로 우회
+  - tau 범위: 0.005 / 0.010 / 0.020
+- V5B (ratio-VFLS): s_fake_ema / s_real_ema 비율로 G 상대 다양성 감지
+  - V3의 sigmoid 포화 문제를 logit 분산 공간으로 회피
+  - MNIST 안정 ratio: ~0.44~0.51 / CIFAR 안정 ratio: ~0.63
+  - tau 범위: 0.35 / 0.40 (MNIST용) + 0.50 / 0.55 / 0.60 (CIFAR용)
 
-주의: 문서/대화에서 "final", "V5/final", "Final84"는 동일 맥락으로 사용됨.
+주의: 문서/대화에서 "final", "V5/final", "Final84"는 V5(84-run) 맥락으로만 사용됨.
+V5A/V5B는 별도 실험 단계로 구분한다.
 
 ---
 
@@ -202,12 +217,16 @@
 ### 학습 엔진
 
 - RUNPOD_SUITE/trainers/train_gan_family.py
-  - 모델명 파싱(v1/v2legacy/v4), 학습/로그/지표 산출 핵심
+  - 모델명 파싱(v1/v2legacy/v4/v5a/v5b), 학습/로그/지표 산출 핵심
+  - VFLSV5AController: 이중 EMA(fast/slow) delta 신호 (line ~786)
+  - VFLSV5BController: s_fake/s_real ratio 신호 (line ~875)
 
 ### 설정/문서
 
 - RUNPOD_SUITE/configs/suite_config_final.json
-  - V5 final 실험 매트릭스 단일 소스
+  - V5 final(84-run) 실험 매트릭스 단일 소스
+- RUNPOD_SUITE/configs/suite_config_v5.json
+  - V5A/V5B 48-run 실험 config (신규)
 - RUNPOD_SUITE/README.md
   - RunPod 운영 문서(최신)
 - 결과정리본/VFLS_evolution.md
@@ -268,20 +287,20 @@
 
 ## 10) 다음 세션에서 할 일 (우선순위)
 
-1. split_config.py 분할 전략 개선(우선)
-  - 순차 분할(개수 기준)에서 크기 기반 균등 분할(est_cost 기준)로 전환
-  - shard 생성 시 shard별 est_cost 합계 로그 출력/검증
-2. 집계 포맷 확장
-  - aggregate_outputs.py에 t_mean, t_gt1_ratio, brake_trigger_count 요약 컬럼 추가 검토
-3. 안정성 개선 실험
-  - dcgan+mnist 조합에서 T 과개입 완화 실험(t_max/k/tau 분리 또는 early_stop 활성화 A/B)
-4. 문서 유지보수
-  - 결과정리본/버전별_실험기록_정리.md, 결과정리본/VFLS_evolution.md, docs/parameter_tuning_guide.md를 동일 기준으로 동기화 유지
+1. **[즉시] V5A/V5B 48-run 실행** (suite_config_v5.json 기준)
+  - RUNPOD_SUITE.zip 재생성 후 RunPod 업로드
+  - 실행: `NUM_SHARDS=4 GPU_IDS=0,1,2,3 bash scripts/run_shards_onepod.sh configs/suite_config_v5.json`
+  - 결과 회수: `outputs_vfls_v5_benchmark` 단일 폴더 (run_shards_onepod.sh의 out_dir 자동 생성)
+2. **[실행 후] V5A/V5B 결과 분석**
+  - V5B tau별 트리거 빈도 확인 (MNIST: 0.35/0.40, CIFAR: 0.50/0.55/0.60)
+  - V5A delta 신호 실효성 검증: 안정 구간에서 오개입 여부
+  - 베이스라인(sngan FID: CIFAR 26.90, MNIST 13.66) 대비 비교
+3. split_config.py 분할 전략 개선 (크기 기반 균등 분할)
+4. 집계 포맷 확장 (t_mean, t_gt1_ratio, brake_trigger_count 요약 컬럼)
+5. 문서 유지보수
+  - 결과정리본/버전별_실험기록_정리.md, VFLS_evolution.md를 V5A/V5B 결과로 갱신
   - docs/Final.md는 사용자 확정 전까지 보류
-5. 비교 프레임 확장
-  - baseline vs VFLS vs label smoothing 3축 비교 설계 및 실험 계획 확정
-6. 필요 시 경량 결과 패키징
-   - fid_samples 정리 후 package_results.sh 사용
+6. 비교 프레임 확장 (baseline vs VFLS vs label smoothing 3축)
 
 ---
 
