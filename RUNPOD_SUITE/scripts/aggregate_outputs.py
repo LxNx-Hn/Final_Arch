@@ -37,6 +37,28 @@ METRIC_KEYS = [
 ]
 
 
+def canonical_model_name(name: str) -> str:
+    """Normalize legacy model ids to R-series ids for consistent reporting."""
+    if name == "sngan":
+        return "sngan_r5"
+    if name == "dcgan":
+        return "dcgan_r5"
+
+    remap_tokens = [
+        ("_v1_fixed", "_r5_fixed"),
+        ("_v2_fixed", "_r2_fixed"),
+        ("_v2legacy_fixed", "_r2_fixed"),
+        ("_v4_fixed", "_r4_fixed"),
+        ("_v5a_fixed", "_r5a_fixed"),
+        ("_v5b_fixed", "_r5b_fixed"),
+    ]
+    for old, new in remap_tokens:
+        if old in name:
+            return name.replace(old, new)
+
+    return name
+
+
 def collect_runs(manifest):
     rows = []
     for m in manifest:
@@ -46,9 +68,11 @@ def collect_runs(manifest):
         if not log_path.exists():
             continue
         log = load_json(log_path)
+        raw_model = m["model"]
         row = {
             "dataset": m["dataset"],
-            "model": m["model"],
+            "model": canonical_model_name(raw_model),
+            "model_raw": raw_model,
             "seed": m["seed"],
             "out_dir": str(run_dir),
             "rep_path": str(rep_path) if rep_path.exists() else None,

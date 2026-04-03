@@ -1,48 +1,42 @@
-# GAN-VFLS (V5 Final)
+# GAN-VFLS (Project Closeout)
 
-본 저장소는 Deficit-VFLS 기반 GAN 학습 안정화 연구의 최종 실행 체계를 포함합니다.
-현재 운영 기준은 V5 final 프로파일이며, RunPod 1팟 4GPU 샤딩 실행을 기본 경로로 사용합니다.
+본 저장소는 GAN 안정화 연구(VFLS V1~V5B)의 실험 기록과 코드베이스를 보존하며,
+현재는 **네거티브 결과 중심 논문 트랙**으로 방향을 전환한 상태입니다.
 
----
+## 현재 상태
 
-## 프로젝트 구조
+- 코드베이스: 재현 가능한 상태로 보존
+- 연구 상태: 가설("variance-based signal + temperature scaling으로 안정적 개선") 기각
+- 문서 상태: 실행 가이드 중심에서 분석/논문화 중심으로 전환
 
-- `RUNPOD_SUITE/`: V5 final 벤치마크 실행 스위트 (권장 실행 경로)
-- `docs/`: 원고/설명 문서
-- 루트: 배포용 압축(`RUNPOD_SUITE.zip`)과 프로젝트 메타 파일
+## 핵심 결론
 
----
+- V5A(delta 기반)는 만성 과개입(대부분 epoch에서 T 활성)
+- V5B(ratio 기반)는 초기 반응 후 영구 비활성(V4 패턴 재발)
+- 두 방식 모두 SNGAN 안정 환경에서 유의미한 개선을 입증하지 못함
+- 결론적으로, 본 실험 범위에서 VFLS 개입은 일관된 품질 향상을 제공하지 못함
 
-## V5 Final 실행 기준
+## 우선 참고 문서
 
-- 기본 config: `RUNPOD_SUITE/configs/suite_config_final.json`
-- 데이터셋: CIFAR10, MNIST
-- 모델군: DCGAN/SNGAN baseline + V1/V2legacy/V4 fixed variants
-- 시드: 42, 123, 456
-- 입력 해상도: 32x32
-- FID 샘플 수: 10,000
+- 단일 통합 논문: `docs/최종_국문_통합논문.md`
+- 최종 실패 분석 근거표: `docs/마지막.md`
+- 관련 연구 배경 정리: `docs/유사논문.md`
+- 버전 진화 기록: `결과정리본/VFLS_evolution.md`
+- 버전별 정량 요약: `결과정리본/버전별_실험기록_정리.md`
+- 기준선/비교 수치: `결과정리본/baseline_reference.md`
+- V5 로그 심층분석: `결과정리본/V5로그/V5_로그전체_심층분석.md`
 
----
+## 실행 문서 위치 (아카이브)
 
-## RunPod 실행 진입점
-
-실행/다운로드/결과 회수는 아래 문서를 기준으로 진행합니다.
+실행/배포 절차는 아래 문서에 유지되어 있습니다.
 
 - `RUNPOD_SUITE/README.md`
 
-핵심 실행 커맨드:
+단, 현재 기본 작업 방향은 추가 런 확대가 아니라 기존 결과의 해석/문서화입니다.
 
-```bash
-cd /workspace/RUNPOD_SUITE
-NUM_SHARDS=4 GPU_IDS=0,1,2,3 bash scripts/run_shards_onepod.sh configs/suite_config_final.json
-```
+## 문서 운영 원칙
 
-완료 후에는 `outputs_vfls_final_benchmark` 폴더만 회수하면 됩니다.
-필요 시 `fid_samples`만 삭제 후 경량 압축해서 다운로드합니다.
-
----
-
-## 문서 정책
-
-- 현재 버전 설명은 V5 final 기준으로 유지합니다.
-- 결과 수치가 필요한 표/서술은 실제 집계 이후에만 갱신합니다.
+- 주장보다 근거를 우선한다.
+- mean +/- std 및 분산 겹침 여부를 기본 보고 형식으로 사용한다.
+- 긍정/부정 결과를 동일 기준으로 기록한다.
+- 재현에 필요한 경로, 설정, 집계 근거를 문서에 남긴다.

@@ -103,6 +103,13 @@ BASE_MODELS = {
     "sngan",
 }
 
+# Public-facing revision aliases used in papers/docs while keeping
+# backwards compatibility with legacy model ids.
+BASE_MODEL_ALIASES = {
+    "dcgan_r5": "dcgan",
+    "sngan_r5": "sngan",
+}
+
 _SSL_DOWNLOAD_PATCHED = False
 
 
@@ -140,7 +147,13 @@ def parse_model_name(name):
 
     Examples:
         'dcgan'                -> ('dcgan', None, {})
+        'dcgan_r5'             -> ('dcgan', None, {})
         'sngan_fixed'          -> ('sngan', 'fixed', {})
+        'sngan_r5_fixed_tau0.6'-> ('sngan', 'v1_fixed', {'vfls_tau': 0.6})
+        'sngan_r2_fixed_tau0.2'-> ('sngan', 'v2legacy_fixed', {'vfls_tau': 0.2})
+        'sngan_r4_fixed_tau0.2'-> ('sngan', 'v4_fixed', {'vfls_tau': 0.2})
+        'sngan_r5a_fixed_tau0.01'-> ('sngan', 'v5a_fixed', {'vfls_tau': 0.01})
+        'sngan_r5b_fixed_tau0.4' -> ('sngan', 'v5b_fixed', {'vfls_tau': 0.4})
         'dcgan_v1_fixed'       -> ('dcgan', 'v1_fixed', {})
         'dcgan_v2_fixed'       -> ('dcgan', 'v2_fixed', {})
         'sngan_v2_fixed'       -> ('sngan', 'v2_fixed', {})
@@ -148,6 +161,12 @@ def parse_model_name(name):
         'dcgan_v4_fixed'       -> ('dcgan', 'v4_fixed', {})
         'dcgan_fixed_tau0.5'   -> ('dcgan', 'fixed', {'vfls_tau': 0.5})
     """
+
+    def _strip_suffix(raw_base, suffix, mapped_prefix):
+        if raw_base.endswith(suffix):
+            return raw_base[: -len(suffix)], f"{mapped_prefix}_fixed"
+        return None
+
     # Check for vfls suffix
     for suffix in ('_fixed',):
         if suffix in name:
@@ -157,24 +176,28 @@ def parse_model_name(name):
             # Handle explicit controller version suffix in base name.
             raw_base = base
             final_mode = mode
-            if raw_base.endswith("_v2legacy"):
-                raw_base = raw_base[:-9]
-                final_mode = "v2legacy_" + mode
-            elif raw_base.endswith("_v1"):
-                raw_base = raw_base[:-3]
-                final_mode = "v1_" + mode
-            elif raw_base.endswith("_v2"):
-                raw_base = raw_base[:-3]
-                final_mode = "v2_" + mode
-            elif raw_base.endswith("_v4"):
-                raw_base = raw_base[:-3]
-                final_mode = "v4_" + mode
-            elif raw_base.endswith("_v5a"):
-                raw_base = raw_base[:-4]
-                final_mode = "v5a_" + mode
-            elif raw_base.endswith("_v5b"):
-                raw_base = raw_base[:-4]
-                final_mode = "v5b_" + mode
+            # Legacy v-series aliases.
+            legacy_mapped = (
+                _strip_suffix(raw_base, "_v2legacy", "v2legacy")
+                or _strip_suffix(raw_base, "_v1", "v1")
+                or _strip_suffix(raw_base, "_v2", "v2")
+                or _strip_suffix(raw_base, "_v4", "v4")
+                or _strip_suffix(raw_base, "_v5a", "v5a")
+                or _strip_suffix(raw_base, "_v5b", "v5b")
+            )
+
+            # Public revision aliases (R-series).
+            revision_mapped = (
+                _strip_suffix(raw_base, "_r5a", "v5a")
+                or _strip_suffix(raw_base, "_r5b", "v5b")
+                or _strip_suffix(raw_base, "_r2", "v2legacy")
+                or _strip_suffix(raw_base, "_r4", "v4")
+                or _strip_suffix(raw_base, "_r5", "v1")
+            )
+
+            mapped = revision_mapped or legacy_mapped
+            if mapped is not None:
+                raw_base, final_mode = mapped
 
             # Valid forms: <base><suffix> or <base><suffix>_<modifiers>
             if tail and not tail.startswith('_'):
@@ -214,12 +237,15 @@ def parse_model_name(name):
             
             return raw_base, final_mode, overrides
 
-    if name not in BASE_MODELS:
+    # Accept public baseline aliases while keeping runtime base ids stable.
+    normalized_name = BASE_MODEL_ALIASES.get(name, name)
+
+    if normalized_name not in BASE_MODELS:
         raise ValueError(
             f"Unknown model '{name}'. Allowed base models: {sorted(BASE_MODELS)}"
         )
 
-    return name, None, {}
+    return normalized_name, None, {}
 
 
 # ---------------------------------------------------------------------------

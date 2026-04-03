@@ -14,14 +14,14 @@
 4. V3: 상대비율 + 연속 sigmoid + auto-tau
 5. V3.1: auto-tau 제거, 고정 tau + ratio clip
 6. V4: real-fake 결손값(Deficit) 기반 제어
-7. V5: 아키텍처 정합화 + V1/V2legacy/V4 동일 파이프라인 비교
-8. V5A: 이중 EMA delta로 D 학습 vs 모드 붕괴 구분 시도
-9. V5B: logit 분산 공간의 s_fake/s_real ratio로 포화 없는 상대적 다양성 감지
+7. R5(V5 Final84): 아키텍처 정합화 + V1/V2legacy/V4 동일 파이프라인 비교
+8. R5A(V5A): 이중 EMA delta로 D 학습 vs 모드 붕괴 구분 시도
+9. R5B(V5B): logit 분산 공간의 s_fake/s_real ratio로 포화 없는 상대적 다양성 감지
 
 ## 기록 원칙
 
 - V0~V4 섹션은 당시 구현/실험 맥락을 보존한다.
-- 현재 운영 기준은 V5이며, V2 계열은 V5 매트릭스에서 `v2legacy` 라벨로 비교한다.
+- 현재 운영 기준은 R5(V5 Final84)이며, V2 계열은 R5 매트릭스에서 `sngan_r2_fixed_tau*` 계열로 비교한다.
 
 ---
 
@@ -55,7 +55,7 @@ else:
 
 ## V1: VFLS (Baseline Anchor + Emergency Brake + 비대칭 감쇠)
 
-**참고 이력(보조)**: `9e940f1` → `e3e7a72` (ATS→VFLS 리네임) → `8bfe08f`(V5) 이후  
+**참고 이력(보조)**: `9e940f1` → `e3e7a72` (ATS→VFLS 리네임) → `8bfe08f`(R5/V5 Final84) 이후  
 **클래스명**: `vflsController`  
 **명칭**: Variance-Focused Loss Scaling — 실제 동작(분산 기반 손실 스케일링)을 직접 기술
 
@@ -100,7 +100,7 @@ if d_loss < d_loss_ema * 0.3:
 
 **참고 이력(보조)**: 초기 PoC 단일 스크립트 + `fc13599` (RUNPOD V3 커밋)  
 **핵심 변경**: 로짓의 **로그 분산** `log1p(Var)`을 사용
-- 현재 운영 반영: V5에서는 `sngan_v2legacy_fixed_tau*` 계열로 동일 아이디어를 재검증한다.
+- 현재 운영 반영: R5(V5 Final84)에서는 `sngan_r2_fixed_tau*` 계열로 동일 아이디어를 재검증한다.
 
 ### V1 대비 변경
 ```python
@@ -251,7 +251,7 @@ T = 1.0 + (T_max - 1.0) * max(0, raw - 0.5) * 2
   결과: **혼조세.** CIFAR-10/DCGAN은 획기적(122→50)이나, SNGAN/CIFAR는 9pt 악화됨.
         특히 MNIST/DCGAN(189→378)에서 대실패하며 **단일 임계값(0.2)의 한계 봉착.** ❌
 
-[V4 → V5] **(아키텍처 정합화 + Final84 운영화)**
+[V4 → R5(V5 Final84)] **(아키텍처 정합화 + Final84 운영화)**
   변경: SNGAN 판별기를 Miyato-2018 32x32 구조로 교체, SN 경로 bias=True 적용,
     VFLS V1 controller 복원, T 시계열/브레이크 로그 및 t_stats 집계 추가
   운영: suite_config_final.json 기반 84-run(2 datasets x 14 models x 3 seeds),
@@ -293,10 +293,10 @@ T = 1.0 + (T_max - 1.0) * max(0, raw - 0.5) * 2
 
 | Model | Dataset | FID↓ | IS↑ | Precision↑ | Recall↑ | 평가 |
 |:---|:---|:---:|:---:|:---:|:---:|:---|
-| sngan_v4_fixed | MNIST | **19.34 ± 2.17** | 2.13 ± 0.03 | 0.037 | 0.000 | ✅ (29.59 대비 개선) |
-| sngan_v4_fixed | CIFAR-10 | 53.57 ± 2.70 | 4.72 ± 0.23 | 0.461 | 0.049 | ⚠️ (44.20 대비 **후퇴**) |
-| dcgan_v4_fixed | CIFAR-10 | **50.79 ± 15.51** | 5.71 ± 0.02 | 0.676 | 0.006 | ✅ (122.2 대비 **강점**) |
-| dcgan_v4_fixed | MNIST | 378.68 ± 42.81 | 1.40 ± 0.47 | 0.259 | 0.000 | 💀 (189.5 대비 **붕괴**) |
+| sngan_r4_fixed | MNIST | **19.34 ± 2.17** | 2.13 ± 0.03 | 0.037 | 0.000 | ✅ (29.59 대비 개선) |
+| sngan_r4_fixed | CIFAR-10 | 53.57 ± 2.70 | 4.72 ± 0.23 | 0.461 | 0.049 | ⚠️ (44.20 대비 **후퇴**) |
+| dcgan_r4_fixed | CIFAR-10 | **50.79 ± 15.51** | 5.71 ± 0.02 | 0.676 | 0.006 | ✅ (122.2 대비 **강점**) |
+| dcgan_r4_fixed | MNIST | 378.68 ± 42.81 | 1.40 ± 0.47 | 0.259 | 0.000 | 💀 (189.5 대비 **붕괴**) |
 
 ### 🛑 종합 결론: 범용 임계값($\tau$)의 실패 및 새로운 가설
 VFLS V4는 **"0.2라는 단일 임계값으로 모든 조합을 정복하겠다"**는 야심찬 시도였으나, 실험 결과 **성공과 실패가 극명히 갈리는 실패한 범용화**로 판명됨.
@@ -307,12 +307,12 @@ VFLS V4는 **"0.2라는 단일 임계값으로 모든 조합을 정복하겠다"
 
 ---
 
-## V5: Final-84 통합 실험 (Miyato-SNGAN + V1/V2legacy/V4)
+## R5 (V5 Final84): Final-84 통합 실험 (Miyato-SNGAN + V1/V2legacy/V4)
 
 **상태**: 운영 파이프라인 반영 완료 (수치 표는 실행 완료분 기준 갱신)  
 **핵심 목표**: 아키텍처 정합성을 맞춘 동일 조건에서 SNGAN/DCGAN 및 VFLS 버전(V1/V2legacy/V4)을 재현 가능한 단일 파이프라인으로 비교
 
-### V5 설계 변경
+### R5(V5) 설계 변경
 1. **SNGAN 판별기 정합화**
   - Spectral Normalization 경로를 DCGAN+SN 형태에서 분리하고, Miyato-2018 32x32 판별기 구조(Conv stack + flatten + Linear head)로 교체
   - SN 경로의 Conv/Linear에 `bias=True` 적용
@@ -329,7 +329,7 @@ VFLS V4는 **"0.2라는 단일 임계값으로 모든 조합을 정복하겠다"
 5. **Config 표면 단순화**
   - 레거시 config를 정리하고 final config 단일 유지
 
-### V5 실험 매트릭스
+### R5(V5) 실험 매트릭스
 
 | 항목 | 설정 |
 |---|---|
@@ -339,16 +339,16 @@ VFLS V4는 **"0.2라는 단일 임계값으로 모든 조합을 정복하겠다"
 | Models | baseline 2개 + SNGAN(V1 3 + V2legacy 3 + V4 3) + DCGAN(V4 3) = 14개 |
 | 총 run 수 | 2 x 14 x 3 = **84** |
 
-### V5 실행 정책
+### R5(V5) 실행 정책
 - 기본 실행(1팟 4GPU): `NUM_SHARDS=4 GPU_IDS=0,1,2,3 bash RUNPOD_SUITE/scripts/run_shards_onepod.sh RUNPOD_SUITE/configs/suite_config_final.json`
 - 실행 후 결과 회수: `outputs_vfls_final_benchmark` 한 폴더만 다운로드
 - 경량 회수: `fid_samples` 정리 후 `package_results.sh outputs_vfls_final_benchmark`
 
-### V5 기록 상태
+### R5(V5) 기록 상태
 - 구현 및 실행 체인 검증(문법/참조/집계 경로): 완료
 - full run 수집: **84/84 완료**
 
-### V5 핵심 결과 (요약)
+### R5(V5) 핵심 결과 (요약)
 
 | 데이터셋 | 모델군 | Baseline FID | VFLS 최적 FID | 해석 |
 |---|---|---:|---:|---|
@@ -357,19 +357,19 @@ VFLS V4는 **"0.2라는 단일 임계값으로 모든 조합을 정복하겠다"
 | cifar10 | dcgan | 32.15 | 32.15 | 개선 없음(동급) |
 | mnist | dcgan | 40.31 | 40.31 | VFLS 변형 전반 열세 |
 
-### V5 제어 신호 해석
+### R5(V5) 제어 신호 해석
 
 - VFLS run 전체 상관: `corr(t_mean, FID)=+0.554`
 - 브레이크 빈도 상관: `corr(brake_trigger_count, FID)=+0.956`
 - 해석: 개입 강도 증가가 판별자 손실 저하와 동행할 수 있으나, 품질 개선을 보장하지는 않음
 
-### V5 상세 보고서
+### R5(V5) 상세 보고서
 
 - 결과정리본/V5로그/V5_로그전체_심층분석.md
 
-### V5 로그 패키지 엄밀 감사 (2026-04-03)
+### R5(V5) 로그 패키지 엄밀 감사 (2026-04-03)
 
-본 절은 V5 실행 아카이브 내부 파일만으로 실행 완결성, 파라미터 추적성, 개선 우선순위를 동시에 판단할 수 있도록 구성한다.
+본 절은 R5(V5 Final84) 실행 아카이브 내부 파일만으로 실행 완결성, 파라미터 추적성, 개선 우선순위를 동시에 판단할 수 있도록 구성한다.
 
 #### 감사 범위
 
@@ -409,7 +409,7 @@ $$
 C_{mixed} = \frac{N_{non\text{-}run\ logs}}{N_{all\ logs}}
 $$
 
-V5 감사 결과는 다음과 같다.
+R5(V5 Final84) 감사 결과는 다음과 같다.
 
 - $C_{run}=84/84=1.000$
 - $C_{\theta}=1/22=0.045$
@@ -450,10 +450,10 @@ V5 감사 결과는 다음과 같다.
 - 패키지 혼합도: $C_{mixed}=0$ (run 로그 패키지 기준)
 - 문서 기준: 본 절의 지표/근거 파일 경로를 버전 업데이트마다 동일 형식으로 갱신
 
-## V5 시행착오 기반 수학적 원인분석과 개선안 (개선안별 섹션)
+## R5(V5) 시행착오 기반 수학적 원인분석과 개선안 (개선안별 섹션)
 
 본 절은 "실시간 개입"을 유지한 채 제어식을 재설계하기 위한 수학적 근거를 제시한다.
-모든 수치는 V5 run-level 원본(`runs/*/run_log.json`, `runs/*/training_steps.json`)에서 재계산한 값이다.
+모든 수치는 R5(V5 Final84) run-level 원본(`runs/*/run_log.json`, `runs/*/training_steps.json`)에서 재계산한 값이다.
 
 ### 공통 관측 행렬 (증명/검증 입력)
 
@@ -623,7 +623,7 @@ $$
 
 실측 대조:
 
-sngan_v2legacy_fixed_tau1.0(cifar10)의 down 비율은 0.928로 매우 높다.
+sngan_r2_fixed_tau1.0(cifar10)의 down 비율은 0.928로 매우 높다.
 현재 제어는 냉각 스위칭 빈도가 높고 hold 비율(0.052)이 낮다.
 
 검증 결론:
@@ -820,7 +820,7 @@ $I_{id}\approx0$이면 파라미터 민감도가 거의 0이므로 해당 파라
 
 실측 대조:
 
-MNIST에서 sngan_v1 tau0.6/0.8/1.0의 seed별 FID와 $t_{mean}$이 사실상 동일하다.
+MNIST에서 sngan_r5 tau0.6/0.8/1.0의 seed별 FID와 $t_{mean}$이 사실상 동일하다.
 이는 tau 스윕이 유효 탐색 축으로 작동하지 않는 구간이 존재함을 보여준다.
 
 검증 결론:
@@ -902,7 +902,7 @@ $$
 2. Spectral Normalization for GANs (Miyato et al., 2018)
   - 연결 개선안: 1, 2, 8
   - 이론 근거: 판별자 Lipschitz 제약과 기울기 스케일 보존의 필요성을 뒷받침한다.
-  - 로그 실증 상태: **부분완료** (V5는 SN 경로를 사용하며, 개입강도-손실 상관을 확인)
+  - 로그 실증 상태: **부분완료** (R5(V5)는 SN 경로를 사용하며, 개입강도-손실 상관을 확인)
 3. CUSUM / Sequential Change Detection (Page, 1954)
   - 연결 개선안: 6
   - 이론 근거: 임계 초과의 연속성 조건으로 오탐을 제어하는 통계적 검출 원리.
@@ -920,11 +920,11 @@ $$
   - 이론 근거: heavy-tail/noise 하에서 분산 대신 강건한 스케일 추정량 사용.
   - 로그 실증 상태: **보류** (CIFAR에서는 설명력 상승, MNIST에서는 비일관)
 
-주의: 위 문헌 매핑은 "이론 출처"를 명시한 것이며, 본 저장소의 성능 우월성 주장은 오직 V5 내부 로그 검증값으로만 확정한다.
+주의: 위 문헌 매핑은 "이론 출처"를 명시한 것이며, 본 저장소의 성능 우월성 주장은 오직 R5(V5 Final84) 내부 로그 검증값으로만 확정한다.
 
 ---
 
-## V5A: delta-VFLS (이중 EMA 변화율 기반)
+## R5A (V5A): delta-VFLS (이중 EMA 변화율 기반)
 
 **상태**: 구현 완료, 실행 대기  
 **구현 위치**: `RUNPOD_SUITE/trainers/train_gan_family.py` — `VFLSV5AController`  
@@ -940,7 +940,7 @@ MNIST 베이스라인 trajectory (실측):
 - s_fake: epoch 0(0.29) → epoch 30(0.21) 감소 후 0.23~0.24 안정
 - delta(s_fake): -0.065~+0.053 사이 노이즈 수준 진동
 
-V5A 접근: s_fake의 **절대값**이 아닌 **변화율(delta)**로 붕괴 감지. s_real과 독립적.
+R5A(V5A) 접근: s_fake의 **절대값**이 아닌 **변화율(delta)**로 붕괴 감지. s_real과 독립적.
 
 ### 핵심 로직
 
@@ -971,9 +971,9 @@ if d_loss < d_loss_ema * 0.3: T = T_max
 
 | 모델명 | tau | 의도 |
 |---|---|---|
-| sngan_v5a_fixed_tau0.005 | 0.005 | 보수적 (작은 하락만 감지) |
-| sngan_v5a_fixed_tau0.010 | 0.010 | 중간 |
-| sngan_v5a_fixed_tau0.020 | 0.020 | 적극적 |
+| sngan_r5a_fixed_tau0.005 | 0.005 | 보수적 (작은 하락만 감지) |
+| sngan_r5a_fixed_tau0.010 | 0.010 | 중간 |
+| sngan_r5a_fixed_tau0.020 | 0.020 | 적극적 |
 
 - tau 스케일: fast-slow 차이값은 s_fake 절대 변화량보다 작으므로 0.005~0.020 범위가 적합 (단, 실험 후 재조정 필요)
 
@@ -990,7 +990,7 @@ if d_loss < d_loss_ema * 0.3: T = T_max
 
 ---
 
-## V5B: ratio-VFLS (logit 분산 공간 상대 비율)
+## R5B (V5B): ratio-VFLS (logit 분산 공간 상대 비율)
 
 **상태**: 구현 완료, 실행 대기  
 **구현 위치**: `RUNPOD_SUITE/trainers/train_gan_family.py` — `VFLSV5BController`  
@@ -1001,12 +1001,12 @@ if d_loss < d_loss_ema * 0.3: T = T_max
 V4는 `deficit = max(0, s_real - s_fake)` 절대값 기반이라 단일 tau로 두 데이터셋을 커버하기 어렵다.
 V3은 sigmoid 공간 ratio를 사용했으나 포화 문제와 auto-tau 버그로 실패했다.
 
-V5B 접근: **logit 분산 공간**에서 `ratio = s_fake_ema / s_real_ema`로 G의 상대적 다양성 측정.
+R5B(V5B) 접근: **logit 분산 공간**에서 `ratio = s_fake_ema / s_real_ema`로 G의 상대적 다양성 측정.
 
 - sigmoid 공간이 아니므로 포화 없음
 - SN 환경(logit이 작고 안정)에서 ratio가 의미 있는 값을 가짐
 
-### MNIST/CIFAR 안정 ratio 실측 (V5 trajectory 기준)
+### MNIST/CIFAR 안정 ratio 실측 (R5(V5) trajectory 기준)
 
 | 데이터셋 | 안정 ratio 범위 | 비고 |
 |---|---|---|
@@ -1036,17 +1036,17 @@ if d_loss < d_loss_ema * 0.3: T = T_max
 
 | 모델명 | tau | 대상 데이터셋 | 근거 |
 |---|---|---|---|
-| sngan_v5b_fixed_tau0.35 | 0.35 | MNIST | 안정 구간 하한(0.44) 아래 → 과잉 붕괴 시만 개입 |
-| sngan_v5b_fixed_tau0.40 | 0.40 | MNIST | 안정 구간 하한 근처 → 보수적 개입 |
-| sngan_v5b_fixed_tau0.50 | 0.50 | CIFAR | 안정 구간(0.63) 아래 → 중간 |
-| sngan_v5b_fixed_tau0.55 | 0.55 | CIFAR | 안정 구간 하한 근처 → 보수적 |
-| sngan_v5b_fixed_tau0.60 | 0.60 | CIFAR | 안정 구간 직전 → 적극적 개입 |
+| sngan_r5b_fixed_tau0.35 | 0.35 | MNIST | 안정 구간 하한(0.44) 아래 → 과잉 붕괴 시만 개입 |
+| sngan_r5b_fixed_tau0.40 | 0.40 | MNIST | 안정 구간 하한 근처 → 보수적 개입 |
+| sngan_r5b_fixed_tau0.50 | 0.50 | CIFAR | 안정 구간(0.63) 아래 → 중간 |
+| sngan_r5b_fixed_tau0.55 | 0.55 | CIFAR | 안정 구간 하한 근처 → 보수적 |
+| sngan_r5b_fixed_tau0.60 | 0.60 | CIFAR | 안정 구간 직전 → 적극적 개입 |
 
 tau=0.30~0.40은 CIFAR ratio(~0.63)보다 낮으므로 CIFAR에서 사실상 비활성 → 제외.
 
 ### V3과의 차이
 
-| 항목 | V3 | V5B |
+| 항목 | V3 | R5B(V5B) |
 |---|---|---|
 | ratio 공간 | sigmoid 출력 분산 | logit 분산 |
 | 포화 여부 | sigmoid → [0,1] 포화 | log1p(Var) → 포화 없음 |
@@ -1066,4 +1066,6 @@ tau=0.30~0.40은 CIFAR ratio(~0.63)보다 낮으므로 CIFAR에서 사실상 비
 ### 결과
 
 실행 대기 중.
+
+
 

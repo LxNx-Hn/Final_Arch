@@ -65,7 +65,7 @@ python RUNPOD_SUITE/scripts/aggregate_outputs.py --out_dir RUNPOD_SUITE/outputs/
 
 ### 모델 네이밍 규칙
 모델명에 하이퍼파라미터가 인코딩된다: `<base>_<vfls_version>_fixed_<modifiers>`
-- 예시: `sngan_v1_fixed_tau0.6`, `dcgan_v4_fixed_tau0.2`, `dcgan_baseline`
+- 예시: `sngan_r5_fixed_tau0.6`, `dcgan_r4_fixed_tau0.2`, `dcgan_r5`
 - 런타임에 `train_gan_family.py`가 파싱하여 VFLSController 설정에 반영
 
 ### VFLSController (핵심 기여)
@@ -89,7 +89,8 @@ python RUNPOD_SUITE/scripts/aggregate_outputs.py --out_dir RUNPOD_SUITE/outputs/
 - 단일 pod 전용; 멀티 pod 분산 학습 미지원
 
 ## Documentation
-- `docs/HANDOVER_README_V5.md` — V5 현황 스냅샷, 8가지 해결된 이슈, 전체 파이프라인 컨텍스트
-- `docs/Final.md` — VFLS 이론 및 수식이 담긴 연구 논문
+- `docs/최종_국문_통합논문.md` — 공개용 단일 국문 통합 논문 본문
+- `docs/마지막.md` — V5A/V5B 실패 원인 및 표(표1~표6) 근거 문서
 - `RUNPOD_SUITE/README.md` — RunPod 운영 매뉴얼 (업로드, 실행, 모니터링, 결과 수거)
 - `결과정리본/VFLS_evolution.md` — V0→V5 설계 변천사 및 실패 실험 기록
+- `결과정리본/버전별_실험기록_정리.md` — 버전/데이터셋/모델군별 정량 요약

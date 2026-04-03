@@ -13,8 +13,8 @@
 
 | Dataset | Model Family | Best VFLS Model | FID↓ | IS↑ | KID↓ | Baseline 대비 |
 |---|---|---|---:|---:|---:|---|
-| cifar10 | sngan | sngan_v1_fixed_tau1.0 | 25.97 | 7.36 | 0.0162 | 개선 |
-| mnist | sngan | sngan_v1_fixed_tau0.6/0.8/1.0 (동률) | 12.89 | 2.00 | 0.0107 | 개선 |
+| cifar10 | sngan | sngan_r5_fixed_tau1.0 | 25.97 | 7.36 | 0.0162 | 개선 |
+| mnist | sngan | sngan_r5_fixed_tau0.6/0.8/1.0 (동률) | 12.89 | 2.00 | 0.0107 | 개선 |
 | cifar10 | dcgan | dcgan (baseline) | 32.15 | 6.82 | 0.0204 | 동급 |
 | mnist | dcgan | dcgan (baseline) | 40.31 | 2.01 | 0.0517 | VFLS 변형 열세 |
 
@@ -32,3 +32,5 @@
 | sngan_fixed (V1) | 40.41 | 5.93 | 0.0247 | baseline 대비 개선 |
 | dcgan_fixedv2 (V2) | 69.78 | 5.38 | 0.0564 | baseline 대비 개선 |
 | tdan_fixed (V1) | 151.26 | 4.08 | 0.1354 | 악화 |
+
+

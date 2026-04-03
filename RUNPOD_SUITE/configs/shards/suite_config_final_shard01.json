@@ -14,10 +14,10 @@
     456
   ],
   "models": [
-    "sngan",
-    "dcgan",
-    "sngan_v1_fixed_tau0.6",
-    "sngan_v1_fixed_tau0.8"
+    "sngan_r5",
+    "dcgan_r5",
+    "sngan_r5_fixed_tau0.6",
+    "sngan_r5_fixed_tau0.8"
   ],
   "datasets": [
     "cifar10",

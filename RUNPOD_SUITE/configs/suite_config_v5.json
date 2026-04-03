@@ -10,14 +10,14 @@
   "n_critic": 1,
   "seeds": [42, 123, 456],
   "models": [
-    "sngan_v5a_fixed_tau0.005",
-    "sngan_v5a_fixed_tau0.010",
-    "sngan_v5a_fixed_tau0.020",
-    "sngan_v5b_fixed_tau0.35",
-    "sngan_v5b_fixed_tau0.40",
-    "sngan_v5b_fixed_tau0.50",
-    "sngan_v5b_fixed_tau0.55",
-    "sngan_v5b_fixed_tau0.60"
+    "sngan_r5a_fixed_tau0.005",
+    "sngan_r5a_fixed_tau0.010",
+    "sngan_r5a_fixed_tau0.020",
+    "sngan_r5b_fixed_tau0.35",
+    "sngan_r5b_fixed_tau0.40",
+    "sngan_r5b_fixed_tau0.50",
+    "sngan_r5b_fixed_tau0.55",
+    "sngan_r5b_fixed_tau0.60"
   ],
   "datasets": ["cifar10", "mnist"],
   "label_smoothing": {"enabled": false},
