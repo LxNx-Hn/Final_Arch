@@ -1,0 +1,506 @@
+[
+  {
+    "dataset": "cifar10",
+    "model": "sngan",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan__cifar10__seed42"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan__cifar10__seed123"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan__cifar10__seed456"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "dcgan",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan__cifar10__seed42"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "dcgan",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan__cifar10__seed123"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "dcgan",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan__cifar10__seed456"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v1_fixed_tau0.6",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v1_fixed_tau0.6__cifar10__seed42"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v1_fixed_tau0.6",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v1_fixed_tau0.6__cifar10__seed123"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v1_fixed_tau0.6",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v1_fixed_tau0.6__cifar10__seed456"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v1_fixed_tau0.8",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v1_fixed_tau0.8__cifar10__seed42"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v1_fixed_tau0.8",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v1_fixed_tau0.8__cifar10__seed123"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v1_fixed_tau0.8",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v1_fixed_tau0.8__cifar10__seed456"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan__mnist__seed42"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan__mnist__seed123"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan__mnist__seed456"
+  },
+  {
+    "dataset": "mnist",
+    "model": "dcgan",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan__mnist__seed42"
+  },
+  {
+    "dataset": "mnist",
+    "model": "dcgan",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan__mnist__seed123"
+  },
+  {
+    "dataset": "mnist",
+    "model": "dcgan",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan__mnist__seed456"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v1_fixed_tau0.6",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v1_fixed_tau0.6__mnist__seed42"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v1_fixed_tau0.6",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v1_fixed_tau0.6__mnist__seed123"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v1_fixed_tau0.6",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v1_fixed_tau0.6__mnist__seed456"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v1_fixed_tau0.8",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v1_fixed_tau0.8__mnist__seed42"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v1_fixed_tau0.8",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v1_fixed_tau0.8__mnist__seed123"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v1_fixed_tau0.8",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v1_fixed_tau0.8__mnist__seed456"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v1_fixed_tau1.0",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v1_fixed_tau1.0__cifar10__seed42"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v1_fixed_tau1.0",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v1_fixed_tau1.0__cifar10__seed123"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v1_fixed_tau1.0",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v1_fixed_tau1.0__cifar10__seed456"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v2legacy_fixed_tau0.2",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v2legacy_fixed_tau0.2__cifar10__seed42"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v2legacy_fixed_tau0.2",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v2legacy_fixed_tau0.2__cifar10__seed123"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v2legacy_fixed_tau0.2",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v2legacy_fixed_tau0.2__cifar10__seed456"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v2legacy_fixed_tau0.5",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v2legacy_fixed_tau0.5__cifar10__seed42"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v2legacy_fixed_tau0.5",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v2legacy_fixed_tau0.5__cifar10__seed123"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v2legacy_fixed_tau0.5",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v2legacy_fixed_tau0.5__cifar10__seed456"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v2legacy_fixed_tau1.0",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v2legacy_fixed_tau1.0__cifar10__seed42"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v2legacy_fixed_tau1.0",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v2legacy_fixed_tau1.0__cifar10__seed123"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v2legacy_fixed_tau1.0",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v2legacy_fixed_tau1.0__cifar10__seed456"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v1_fixed_tau1.0",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v1_fixed_tau1.0__mnist__seed42"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v1_fixed_tau1.0",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v1_fixed_tau1.0__mnist__seed123"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v1_fixed_tau1.0",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v1_fixed_tau1.0__mnist__seed456"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v2legacy_fixed_tau0.2",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v2legacy_fixed_tau0.2__mnist__seed42"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v2legacy_fixed_tau0.2",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v2legacy_fixed_tau0.2__mnist__seed123"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v2legacy_fixed_tau0.2",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v2legacy_fixed_tau0.2__mnist__seed456"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v2legacy_fixed_tau0.5",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v2legacy_fixed_tau0.5__mnist__seed42"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v2legacy_fixed_tau0.5",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v2legacy_fixed_tau0.5__mnist__seed123"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v2legacy_fixed_tau0.5",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v2legacy_fixed_tau0.5__mnist__seed456"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v2legacy_fixed_tau1.0",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v2legacy_fixed_tau1.0__mnist__seed42"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v2legacy_fixed_tau1.0",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v2legacy_fixed_tau1.0__mnist__seed123"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v2legacy_fixed_tau1.0",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v2legacy_fixed_tau1.0__mnist__seed456"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v4_fixed_tau0.2",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v4_fixed_tau0.2__cifar10__seed42"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v4_fixed_tau0.2",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v4_fixed_tau0.2__cifar10__seed123"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v4_fixed_tau0.2",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v4_fixed_tau0.2__cifar10__seed456"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v4_fixed_tau0.5",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v4_fixed_tau0.5__cifar10__seed42"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v4_fixed_tau0.5",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v4_fixed_tau0.5__cifar10__seed123"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v4_fixed_tau0.5",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v4_fixed_tau0.5__cifar10__seed456"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v4_fixed_tau1.0",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v4_fixed_tau1.0__cifar10__seed42"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v4_fixed_tau1.0",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v4_fixed_tau1.0__cifar10__seed123"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "sngan_v4_fixed_tau1.0",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v4_fixed_tau1.0__cifar10__seed456"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v4_fixed_tau0.2",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v4_fixed_tau0.2__mnist__seed42"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v4_fixed_tau0.2",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v4_fixed_tau0.2__mnist__seed123"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v4_fixed_tau0.2",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v4_fixed_tau0.2__mnist__seed456"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v4_fixed_tau0.5",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v4_fixed_tau0.5__mnist__seed42"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v4_fixed_tau0.5",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v4_fixed_tau0.5__mnist__seed123"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v4_fixed_tau0.5",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v4_fixed_tau0.5__mnist__seed456"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v4_fixed_tau1.0",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v4_fixed_tau1.0__mnist__seed42"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v4_fixed_tau1.0",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v4_fixed_tau1.0__mnist__seed123"
+  },
+  {
+    "dataset": "mnist",
+    "model": "sngan_v4_fixed_tau1.0",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/sngan_v4_fixed_tau1.0__mnist__seed456"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "dcgan_v4_fixed_tau0.2",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan_v4_fixed_tau0.2__cifar10__seed42"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "dcgan_v4_fixed_tau0.2",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan_v4_fixed_tau0.2__cifar10__seed123"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "dcgan_v4_fixed_tau0.2",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan_v4_fixed_tau0.2__cifar10__seed456"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "dcgan_v4_fixed_tau0.5",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan_v4_fixed_tau0.5__cifar10__seed42"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "dcgan_v4_fixed_tau0.5",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan_v4_fixed_tau0.5__cifar10__seed123"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "dcgan_v4_fixed_tau0.5",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan_v4_fixed_tau0.5__cifar10__seed456"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "dcgan_v4_fixed_tau1.0",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan_v4_fixed_tau1.0__cifar10__seed42"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "dcgan_v4_fixed_tau1.0",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan_v4_fixed_tau1.0__cifar10__seed123"
+  },
+  {
+    "dataset": "cifar10",
+    "model": "dcgan_v4_fixed_tau1.0",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan_v4_fixed_tau1.0__cifar10__seed456"
+  },
+  {
+    "dataset": "mnist",
+    "model": "dcgan_v4_fixed_tau0.2",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan_v4_fixed_tau0.2__mnist__seed42"
+  },
+  {
+    "dataset": "mnist",
+    "model": "dcgan_v4_fixed_tau0.2",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan_v4_fixed_tau0.2__mnist__seed123"
+  },
+  {
+    "dataset": "mnist",
+    "model": "dcgan_v4_fixed_tau0.2",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan_v4_fixed_tau0.2__mnist__seed456"
+  },
+  {
+    "dataset": "mnist",
+    "model": "dcgan_v4_fixed_tau0.5",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan_v4_fixed_tau0.5__mnist__seed42"
+  },
+  {
+    "dataset": "mnist",
+    "model": "dcgan_v4_fixed_tau0.5",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan_v4_fixed_tau0.5__mnist__seed123"
+  },
+  {
+    "dataset": "mnist",
+    "model": "dcgan_v4_fixed_tau0.5",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan_v4_fixed_tau0.5__mnist__seed456"
+  },
+  {
+    "dataset": "mnist",
+    "model": "dcgan_v4_fixed_tau1.0",
+    "seed": 42,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan_v4_fixed_tau1.0__mnist__seed42"
+  },
+  {
+    "dataset": "mnist",
+    "model": "dcgan_v4_fixed_tau1.0",
+    "seed": 123,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan_v4_fixed_tau1.0__mnist__seed123"
+  },
+  {
+    "dataset": "mnist",
+    "model": "dcgan_v4_fixed_tau1.0",
+    "seed": 456,
+    "out_dir": "/workspace/RUNPOD_SUITE/outputs_vfls_final_benchmark/runs/dcgan_v4_fixed_tau1.0__mnist__seed456"
+  }
+]

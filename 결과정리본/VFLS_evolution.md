@@ -254,7 +254,8 @@ T = 1.0 + (T_max - 1.0) * max(0, raw - 0.5) * 2
     VFLS V1 controller 복원, T 시계열/브레이크 로그 및 t_stats 집계 추가
   운영: suite_config_final.json 기반 84-run(2 datasets x 14 models x 3 seeds),
     run_shards_onepod.sh 기반 1팟 4GPU 병렬 실행 + 자동 통합 집계 파이프라인 확립
-  상태: 실행 인프라 정리 완료, V5 수치 결과는 full run 완료 후 업데이트
+  상태: 84/84 full run 수집 및 심층 분석 완료
+  결과: SNGAN은 baseline 대비 제한적 개선 구간 확인, DCGAN은 CIFAR 동급·MNIST 열세로 확인
 ```
 
 ---
@@ -343,5 +344,579 @@ VFLS V4는 **"0.2라는 단일 임계값으로 모든 조합을 정복하겠다"
 
 ### V5 기록 상태
 - 구현 및 실행 체인 검증(문법/참조/집계 경로): 완료
-- 성능 수치(FID/IS/KID mean±std): 최신 full run 결과 기준으로 본 섹션 갱신
+- full run 수집: **84/84 완료**
+
+### V5 핵심 결과 (요약)
+
+| 데이터셋 | 모델군 | Baseline FID | VFLS 최적 FID | 해석 |
+|---|---|---:|---:|---|
+| cifar10 | sngan | 26.90 | 25.97 | 소폭 개선(최적: v1 fixed 계열) |
+| mnist | sngan | 13.66 | 12.89 | 소폭 개선(동률 구간 존재) |
+| cifar10 | dcgan | 32.15 | 32.15 | 개선 없음(동급) |
+| mnist | dcgan | 40.31 | 40.31 | VFLS 변형 전반 열세 |
+
+### V5 제어 신호 해석
+
+- VFLS run 전체 상관: `corr(t_mean, FID)=+0.554`
+- 브레이크 빈도 상관: `corr(brake_trigger_count, FID)=+0.956`
+- 해석: 개입 강도 증가가 판별자 손실 저하와 동행할 수 있으나, 품질 개선을 보장하지는 않음
+
+### V5 상세 보고서
+
+- 결과정리본/V5로그/V5_로그전체_심층분석.md
+
+### V5 로그 패키지 엄밀 감사 (2026-04-03)
+
+본 절은 V5 실행 아카이브 내부 파일만으로 실행 완결성, 파라미터 추적성, 개선 우선순위를 동시에 판단할 수 있도록 구성한다.
+
+#### 감사 범위
+
+- 실행 아카이브: `결과정리본/V5로그/outputs_vfls_final_benchmark.zip`
+- 로그 아카이브: `결과정리본/V5로그/logs.zip`
+- 실행 설정: `RUNPOD_SUITE/configs/suite_config_final.json`
+- 학습/저장 코드: `RUNPOD_SUITE/trainers/train_gan_family.py`
+- 오케스트레이션 코드: `RUNPOD_SUITE/scripts/run_final.sh`, `RUNPOD_SUITE/scripts/run_shards_onepod.sh`, `RUNPOD_SUITE/scripts/aggregate_outputs.py`
+
+#### 핵심 관찰
+
+1. 실행 완결성은 확보되었다.
+  - `outputs` 내부 `run_log.json` 84개, `training_steps.json` 84개를 확인했다.
+  - `logs` 내부 run 로그 84개와 `outputs`의 run 디렉토리 84개는 이름 집합이 일치했다.
+2. 로그 패키지는 run 로그와 운영 로그를 함께 포함하는 구조다.
+  - `logs.zip` 총 91개 로그 = run 84 + shard 4 + aggregate 3.
+3. 파라미터 추적성은 제한적이다.
+  - `run_log.json`은 성능 지표와 `t_stats`를 저장한다.
+  - `training_steps.json`의 `config`는 `model/dataset/seed/epochs`만 저장한다.
+  - 실행 config가 보유한 핵심 22개 파라미터 중 run 단위 파일에서 직접 확인되는 항목은 `epochs` 1개였다.
+4. VFLS 동역학 로그는 충분히 저장되었다.
+  - step 로그에 `T`, `S_ema`, `Deficit`, `T_direction`, `brake_active`, `s_real`, `s_fake`가 저장된다.
+
+#### 정량 지표
+
+실행 검증 지표를 다음과 같이 정의한다.
+
+$$
+C_{run} = \frac{|\mathcal{R}_{logs} \cap \mathcal{R}_{out}|}{|\mathcal{R}_{out}|}
+$$
+
+$$
+C_{\theta} = \frac{|\Theta_{logged} \cap \Theta_{critical}|}{|\Theta_{critical}|}
+$$
+
+$$
+C_{mixed} = \frac{N_{non\text{-}run\ logs}}{N_{all\ logs}}
+$$
+
+V5 감사 결과는 다음과 같다.
+
+- $C_{run}=84/84=1.000$
+- $C_{\theta}=1/22=0.045$
+- $C_{mixed}=7/91=0.077$
+
+해석: 실행 커버리지는 완전하며, 파라미터 관측성은 개선 여지가 크고, 로그 패키지는 운영 로그 동봉형이다.
+
+#### 한계와 원인
+
+1. run 단위 파라미터 스냅샷 부재
+  - 원인: `run_log` 직렬화 시 `effective_config`/`optimizer`/`controller params` 저장 경로가 없다.
+2. `Deficit` 필드의 모드별 의미 차이
+  - 원인: V2 계열에서는 `Deficit` 컬럼이 `s_norm` 프록시로 기록된다.
+3. 집계 단계의 정보 손실
+  - 원인: `aggregate_outputs.py`는 `METRIC_KEYS` 중심 집계로 설계되어 파라미터 provenance를 확장 저장하지 않는다.
+4. 패키지 구성의 감사 비용 증가
+  - 원인: `logs.zip`이 run 로그와 shard/aggregate 운영 로그를 함께 패키징한다.
+
+#### 개선안 (우선순위)
+
+1. **Run-level 설정 스냅샷 고정 저장 (P0)**
+  - `run_log.json`에 `effective_config`, `optimizer`, `controller`, `provenance(config_hash, git_commit, env)` 필드 추가
+  - 기대효과: 파라미터 재현성과 사후 검증 일관성 확보
+2. **로그 패키지 분리 (P0)**
+  - `run_logs.zip`(84개 run 로그 전용)과 `orchestration_logs.zip`(shard/aggregate) 이원화
+  - 기대효과: 실행 검증, 장애 분석, 인수인계 검색 비용 절감
+3. **집계 로그 확장 (P1)**
+  - `final_log.json`의 `runs` 항목에 config hash와 controller summary 포함
+  - 기대효과: summary 단계에서도 실험 설정 비교 가능
+4. **자동 감사 스크립트 도입 (P1)**
+  - 릴리즈 전 `C_run`, `C_{\theta}`, `C_{mixed}` 자동 계산 및 기준 미달 시 경고
+  - 기대효과: 문서/결과 릴리즈 품질의 정량 게이트 확보
+
+#### 다음 버전 승인 기준
+
+- 실행 완결성: $C_{run}=1.0$
+- 파라미터 관측성: $C_{\theta} \ge 0.95$
+- 패키지 혼합도: $C_{mixed}=0$ (run 로그 패키지 기준)
+- 문서 기준: 본 절의 지표/근거 파일 경로를 버전 업데이트마다 동일 형식으로 갱신
+
+## V5 시행착오 기반 수학적 원인분석과 개선안 (개선안별 섹션)
+
+본 절은 "실시간 개입"을 유지한 채 제어식을 재설계하기 위한 수학적 근거를 제시한다.
+모든 수치는 V5 run-level 원본(`runs/*/run_log.json`, `runs/*/training_steps.json`)에서 재계산한 값이다.
+
+### 공통 관측 행렬 (증명/검증 입력)
+
+1. MNIST에서 개입강도-품질 연관이 강하다.
+  - $\mathrm{corr}(\mathrm{FID}, t_{mean})=0.611$
+  - $\mathrm{corr}(\mathrm{FID}, \mathrm{sat\_ratio})=0.544$
+  - $\mathrm{corr}(\mathrm{FID}, \mathrm{brake\_ratio})=0.956$
+  - $\mathrm{corr}(\mathrm{FID}, \mathbb{E}[1/T])=-0.607$
+2. CIFAR-10에서는 같은 지표의 선형 연관이 약하다.
+  - $\mathrm{corr}(\mathrm{FID}, t_{mean})=-0.136$
+  - $\mathrm{corr}(\mathrm{FID}, \mathrm{sat\_ratio})=0.107$
+  - $\mathrm{corr}(\mathrm{FID}, \mathrm{brake\_ratio})=0.183$
+3. MNIST-DCGAN의 V4 tau sweep은 U자형 실패 패턴을 보인다.
+  - baseline: FID 40.31, $t_{mean}=1.000$, sat 0.000, brake 0.0000, $\mathbb{E}[1/T]=1.000$
+  - tau0.2: FID 188.91, $t_{mean}=1.585$, sat 0.471, brake 0.0911, $\mathbb{E}[1/T]=0.693$
+  - tau0.5: FID 53.49, $t_{mean}=1.356$, sat 0.061, brake 0.0121, $\mathbb{E}[1/T]=0.787$
+  - tau1.0: FID 145.81, $t_{mean}=1.449$, sat 0.197, brake 0.0478, $\mathbb{E}[1/T]=0.745$
+4. 코드상 손실 구조는 개입강도의 수학적 영향 경로를 명확히 가진다.
+  - Hinge 경로: $L_G=-\ell/T$, $\partial L_G/\partial \ell=-1/T$
+  - BCE 비보상 경로: $L_G=\mathrm{BCE}(\ell/T,1)$, $\partial L_G/\partial \ell=(\sigma(\ell/T)-1)/T$
+  - BCE 보상 경로(V2 계열): $L_G=T\cdot\mathrm{BCE}(\ell/T,1)$, $\partial L_G/\partial \ell=\sigma(\ell/T)-1$
+
+---
+
+### 개선안 1: Gradient-floor 상한 제어 ($T$ hard cap)
+
+문제 정의:
+
+비보상 경로에서 기울기 스케일은 $1/T$에 의해 직접 축소된다.
+
+$$
+\left|\frac{\partial L_G}{\partial \ell}\right| \le \frac{1}{T}
+$$
+
+제안식:
+
+$$
+T_t^{new}=\min\left(T_t^{raw},\;T_{cap}\right),\quad T_{cap}=\frac{1}{\gamma_{min}},\;\gamma_{min}\in(0,1]
+$$
+
+수학적 검정:
+
+모든 step에서 $T_t\le T_{cap}$이면 $1/T_t\ge\gamma_{min}$이 성립한다.
+따라서 hinge 경로의 기울기 크기는 하한 $\gamma_{min}$으로 보장된다.
+
+실측 대조:
+
+MNIST-DCGAN tau0.2는 $\mathbb{E}[1/T]=0.693$로 baseline(1.0) 대비 30.7% 축소 상태다.
+$\gamma_{min}=0.85$를 정책값으로 두면 $T_{cap}=1.176$이며, 현행 포화구간(sat 0.471) 제거가 필수 조건으로 도출된다.
+
+검증 결론:
+
+상태: **부분입증**. 수식 하한은 엄밀히 성립한다. 로그 재검정에서 $\gamma_{min}=0.85$ 기준 위반률이 평균 0.1615, 최대 0.8751로 나타나 안전장치 필요성은 확인되었다. 다만 cap 적용 후 재학습 실증은 아직 없다.
+
+---
+
+### 개선안 2: V1/V4 경로에 BCE 보상항 도입 (V2 원리 결합)
+
+문제 정의:
+
+V1/V4의 BCE 경로는 비보상 형태라서 $1/T$ 배율 손실이 존재한다.
+
+제안식:
+
+$$
+L_G^{comp}=T\cdot\mathrm{BCE}(\ell/T,1)
+$$
+
+수학적 증명:
+
+체인룰로
+
+$$
+\frac{\partial L_G^{comp}}{\partial \ell}
+=T\left(\sigma(\ell/T)-1\right)\frac{1}{T}
+=\sigma(\ell/T)-1
+$$
+
+따라서 선형 $1/T$ 감쇠항이 제거된다.
+
+실측 대조:
+
+MNIST에서 고개입 구간(V4 tau0.2, $t_{mean}=1.585$)은 높은 열화(FID 188.91)를 동반한다.
+동일 조건에서 기울기 감쇠항을 제거하면 개입-기울기 손실 결합을 분리해 관찰할 수 있다.
+
+검증 결론:
+
+상태: **부분입증**. 미분식으로 $1/T$ 감쇠 제거는 증명되었다. 그러나 V1/V4 경로에 실제 이식한 재학습 결과가 없어 성능효과는 미검증이다.
+
+---
+
+### 개선안 3: 아키텍처-정규화 Deficit ($z$-score deficit)
+
+문제 정의:
+
+같은 deficit 임계값이 아키텍처별로 다른 개입량을 만든다.
+
+제안식:
+
+$$
+d_t^{norm}=\frac{s_{real,t}-s_{fake,t}}{\mathrm{MAD}(s_{real})+\mathrm{MAD}(s_{fake})+\epsilon}
+$$
+
+수학적 성질:
+
+$s' = a s + b\;(a>0)$ 변환에서 분자/분모가 동일 배율로 변해 $d_t^{norm}$는 스케일 불변성을 갖는다.
+
+실측 대조:
+
+V4만 분리하면 deficit-FID 상관이 CIFAR-10에서 음(-0.823), MNIST에서 양(+0.852)으로 부호가 바뀐다.
+단일 절대 임계값이 데이터셋/아키텍처 공통 기준이 아님을 수치로 확인했다.
+
+검증 결론:
+
+상태: **보류**. 정규화 deficit은 CIFAR-10에서 상관 개선($-0.240 \rightarrow -0.832$)을 보였지만, MNIST에서는 설명력이 약했다($-0.219 \rightarrow -0.073$, V4-only에서 $0.108$). 따라서 보편 개선으로 단정할 수 없다.
+
+---
+
+### 개선안 4: 고정 tau 대신 분위수 기반 적응 tau
+
+문제 정의:
+
+MNIST-DCGAN에서 tau 0.2, 0.5, 1.0이 U자형 손실을 보여 고정 tau의 정합성이 낮다.
+
+제안식:
+
+$$
+\mathrm{tau}_{t+1}=(1-\eta)\,\mathrm{tau}_t+\eta\,Q_q\left(d^{norm}_{t-w:t}\right),\quad 0<\eta\ll1
+$$
+
+수학적 검정:
+
+$Q_q$는 단조 함수이며 EMA 혼합은 BIBO 안정성을 갖는다.
+즉 입력 분위수 범위가 유한하면 $\tau_t$도 유한 구간에 머문다.
+
+실측 대조:
+
+MNIST-DCGAN에서 tau0.5가 tau0.2/1.0보다 낮은 열화(FID 53.49 vs 188.91/145.81)를 기록했다.
+최적점이 정적 상수가 아니라 상태 의존량임을 실험이 확인한다.
+
+검증 결론:
+
+상태: **보류**. U자형 tau sweep으로 고정값의 취약성은 확인되지만, 적응 tau 자체의 오프라인/온라인 우월성 검증은 수행되지 않았다.
+
+---
+
+### 개선안 5: Hysteresis 임계값 쌍 ($\tau_{lo},\tau_{hi}$)
+
+문제 정의:
+
+임계점 주변에서 up/down 전이가 반복되면 제어 잡음이 증가한다.
+
+제안식:
+
+$$
+\begin{aligned}
+&\text{if }d_t^{norm}>\tau_{hi}: \text{heat mode}\\
+&\text{if }d_t^{norm}<\tau_{lo}: \text{cool mode}\\
+&\text{otherwise: hold}
+\end{aligned}
+\qquad (\tau_{lo}<\tau_{hi})
+$$
+
+수학적 검정:
+
+노이즈 진폭이 $\delta<\frac{\tau_{hi}-\tau_{lo}}{2}$이면 모드 스위칭은 단일 임계값 대비 엄격히 감소한다.
+
+실측 대조:
+
+sngan_v2legacy_fixed_tau1.0(cifar10)의 down 비율은 0.928로 매우 높다.
+현재 제어는 냉각 스위칭 빈도가 높고 hold 비율(0.052)이 낮다.
+
+검증 결론:
+
+상태: **보류**. 전이 불균형 근거(down 0.928, hold 0.052)는 확인되었으나, 히스테리시스 적용 후 전이율·FID 개선을 검증한 결과는 없다.
+
+---
+
+### 개선안 6: Brake 트리거를 z-score + 연속 발생 조건으로 재정의
+
+문제 정의:
+
+현재 브레이크는 d_loss 비율 조건 중심이라 오탐 가능성이 높다.
+
+제안식:
+
+$$
+z_t=\frac{\mu_{D,t}-D_t}{\sigma_{D,t}+\epsilon},\quad
+I_t=\mathbf{1}[z_t>z_0],\quad
+\sum_{j=t-m+1}^{t} I_j = m \Rightarrow \text{trigger}
+$$
+
+수학적 검정:
+
+단측 Cantelli 부등식으로
+
+$$
+\Pr(z_t\ge k)\le \frac{1}{1+k^2}
+$$
+
+연속 $m$회 조건을 결합하면 오탐 상한은 추가로 감소한다(독립 근사에서 거듭제곱 감쇠).
+
+실측 대조:
+
+MNIST에서 $\mathrm{corr}(\mathrm{FID},\mathrm{brake\_ratio})=0.956$, $\mathrm{corr}(D_{final},\mathrm{brake\_ratio})=-0.486$이다.
+브레이크 빈도 증가는 품질 열화와 강하게 결합되어 있다.
+
+검증 결론:
+
+상태: **부분입증**. MNIST에서 $\mathrm{corr}(\mathrm{FID},\mathrm{brake\_ratio})=0.956$으로 현행 규칙의 위험은 강하게 확인되었다. 다만 z-score 규칙 자체의 우월성은 후속 실험이 필요하다.
+
+---
+
+### 개선안 7: 개입 에너지 예산 제약 (Intervention Budget)
+
+문제 정의:
+
+개입량 제약이 없으면 $T$와 brake가 과도하게 누적될 수 있다.
+
+제안식:
+
+$$
+\mathcal{E}_{int}=\frac{1}{N}\sum_{t=1}^{N}\left[(T_t-1)^2+\lambda_b\,\mathbf{1}_{\text{brake},t}\right],\quad
+\mathcal{E}_{int}\le B
+$$
+
+수학적 검정:
+
+Jensen로
+
+$$
+\left(\mathbb{E}[T-1]\right)^2 \le \mathbb{E}\left[(T-1)^2\right] \le \mathcal{E}_{int}
+$$
+
+따라서 평균 개입 편차는 예산 $B$로 직접 상한화된다.
+
+실측 대조:
+
+MNIST-DCGAN tau0.2는 sat 0.471, brake 0.0911, $\mathbb{E}[1/T]=0.693$로 예산 초과형 패턴을 보인다.
+
+검증 결론:
+
+상태: **부분입증**. 예산식의 상한 성질은 수학적으로 성립하며, MNIST에서 개입에너지 $E$와 FID 상관이 0.726으로 높다. 반면 CIFAR-10 설명력은 약해(dataset-dependent) 단독 규칙화는 보류한다.
+
+---
+
+### 개선안 8: 목표함수를 FID 중심에서 안정화 위험 최소화로 확장
+
+문제 정의:
+
+실시간 제어의 1차 목적은 품질 최고치가 아니라 붕괴 회피와 기울기 보존이다.
+
+제안식:
+
+$$
+R_t=\alpha\,\mathbf{1}_{T_t\ge T_{sat}}
++\beta\,\mathbf{1}_{\text{brake},t}
++\gamma\,\max(0,\tau_D-D_t)
++\delta\,\max(0,\tau_s-s_{fake,t})
+$$
+
+$$
+\min\;\bar R = \frac{1}{N}\sum_t R_t
+$$
+
+수학적 검정:
+
+$R_t\ge0$이며 각 항은 위험 사건의 상계 지표다. $\bar R$ 최소화는 위험 사건의 발생률과 강도를 동시 축소한다.
+
+실측 대조:
+
+MNIST에서 sat/brake 증가와 FID 열화가 동행한다.
+따라서 제어기의 1차 튜닝 목적을 $\bar R$로 두는 것은 측정 가능 목표에 부합한다.
+
+검증 결론:
+
+상태: **부분입증**. 위험함수 $R$는 비음수 상계로서 정의 가능하고, MNIST에서 FID와 0.647 상관을 보였다. CIFAR-10에서는 0.108로 약하므로 운영 보조목표로만 채택 가능하다.
+
+---
+
+### 개선안 9: 2-자유도 제어 (Fast/Slow 분리)
+
+문제 정의:
+
+단일 상태변수로 빠른 이상과 느린 드리프트를 동시에 처리하면 과개입 또는 지연이 발생한다.
+
+제안식:
+
+$$
+\log T_t = u_t^{fast}+u_t^{slow}
+$$
+
+$$
+u_{t+1}^{fast}=\rho_f u_t^{fast}+k_f(d_t^{norm}-\tau_t),\quad
+u_{t+1}^{slow}=\rho_s u_t^{slow}+k_s(\bar d_t-\tau_t),\;\rho_f<\rho_s
+$$
+
+수학적 검정:
+
+선형 상태공간에서 $|\rho_f|,|\rho_s|<1$이면 각 경로는 안정이며 합성 경로도 bounded다.
+
+실측 대조:
+
+MNIST-DCGAN V4는 급격한 상승과 장시간 고개입이 공존한다($t_{mean}$ 증가 + sat 증가).
+빠른 경로와 느린 경로를 분리하면 개입 시간상수를 분리 튜닝할 수 있다.
+
+검증 결론:
+
+상태: **가설**. 선형 안정 조건은 이론적으로 성립하지만, 현재 로그만으로 fast/slow 분리의 실증 우월성은 확인되지 않았다.
+
+---
+
+### 개선안 10: Brake 이후 유한시간 회복 모드 + 강제 냉각
+
+문제 정의:
+
+브레이크 후 즉시 재가열이 반복되면 사실상 상시 개입 상태가 된다.
+
+제안식:
+
+브레이크 트리거 시
+
+$$
+T_{t:t+H-1}=T_{rec},\quad
+T_{t+H+j}=1+(T_{rec}-1)e^{-\lambda j}
+$$
+
+수학적 검정:
+
+회복 모드 길이 $H$와 감쇠율 $\lambda$가 주어지면 고개입 체류시간은 닫힌형태로 상한화된다.
+
+실측 대조:
+
+MNIST-DCGAN tau0.2의 brake 비율 0.0911은 절대 횟수로 8,538.7/epoch-scale 수준이다.
+브레이크 후 재가열 차단 없이 반복 개입이 가능하다는 정량 신호다.
+
+검증 결론:
+
+상태: **부분입증**. MNIST에서 최대 브레이크 연속길이와 FID 상관이 0.966으로 매우 높아 회복모드 필요성은 강하게 지지된다. 다만 회복모드 적용 성능 검정은 미실행이다.
+
+---
+
+### 개선안 11: 파라미터 식별성 지수 기반 자동 비활성화
+
+문제 정의:
+
+일부 구간에서는 tau 변경이 제어 궤적을 거의 바꾸지 않는다.
+
+제안식:
+
+$$
+I_{id}=\frac{\mathrm{Var}_{\tau\in\mathcal{T}}\left(\mathbb{E}[T\mid\tau]\right)}{\mathrm{Var}(T)+\epsilon}
+$$
+
+정책:
+
+$$
+I_{id}<\kappa \Rightarrow \text{controller off 또는 parameter retune}
+$$
+
+수학적 검정:
+
+$I_{id}\approx0$이면 파라미터 민감도가 거의 0이므로 해당 파라미터는 현재 상태에서 비식별(non-identifiable)이다.
+
+실측 대조:
+
+MNIST에서 sngan_v1 tau0.6/0.8/1.0의 seed별 FID와 $t_{mean}$이 사실상 동일하다.
+이는 tau 스윕이 유효 탐색 축으로 작동하지 않는 구간이 존재함을 보여준다.
+
+검증 결론:
+
+상태: **부분입증**. V1 tau 변형의 T-시퀀스 해시가 seed별로 대부분 동일(unique hashes=1)하여 식별성 저하 자체는 입증되었다. 자동 비활성화 정책의 최적성은 추가 검증이 필요하다.
+
+---
+
+### 개선안 12: Lyapunov 제약 PI 업데이트 (안정성 증명형)
+
+문제 정의:
+
+경험적 규칙 기반 업데이트는 안정성 보증이 약하다.
+
+제안식:
+
+$$
+e_t=d_t^{norm}-\tau_t,
+\quad
+u_{t+1}=\Pi_{[0,\log T_{max}]}
+\left(u_t+k_p e_t+k_i\sum_{j=1}^{t}e_j\right),
+\quad T_t=e^{u_t}
+$$
+
+Lyapunov 후보:
+
+$$
+V_t=a e_t^2+b u_t^2
+$$
+
+수학적 검정:
+
+적절한 $(k_p,k_i)$와 anti-windup 투영 $\Pi$를 사용하면 포화 외 영역에서 $\Delta V_t<0$ 조건을 설계할 수 있다.
+
+실측 대조:
+
+현재 로그는 높은 brake-상관과 포화비율을 보여, gain 제약 없는 규칙 업데이트의 한계를 드러낸다.
+
+검증 결론:
+
+상태: **가설**. Lyapunov 틀은 타당하지만, 본 시스템에서 $\Delta V_t<0$를 만족하는 구체 이득영역($k_p,k_i$)은 아직 계산되지 않았다.
+
+---
+
+### 시행 우선순위 (실험 설계 순서)
+
+1. 개선안 1, 2, 6을 먼저 적용해 기울기 하한과 브레이크 오탐을 동시에 제어한다.
+2. 개선안 3, 4, 5를 적용해 임계값 체계를 정규화/적응/히스테리시스로 재구성한다.
+3. 개선안 7, 8, 10으로 개입 예산과 붕괴위험 목적함수를 운영 정책으로 고정한다.
+4. 개선안 9, 11, 12를 적용해 장기적으로 제어기 식별성과 안정성 보증을 확립한다.
+
+위 순서는 기존 V1/V2legacy/V4 원리를 대체하지 않고 결합·절충·조절하는 방식으로 구성했다.
+
+### 자체 반증 리뷰 (과장 제거 결과)
+
+아래 항목은 기존 서술 중 과장 가능성을 확인하여 **철회 또는 보류**한 주장이다.
+
+1. 철회: "정규화 deficit이 데이터셋 공통 해법" 주장
+  - 반증 근거: 정규화 deficit의 FID 설명력은 CIFAR-10에서 강했지만 MNIST에서는 약했다.
+2. 철회: "적응 tau가 필수" 주장
+  - 반증 근거: 고정 tau의 한계는 확인되나, 적응 tau의 실제 우월성 실험이 없다.
+3. 철회: "히스테리시스가 직접 해결" 주장
+  - 반증 근거: 전이 불균형 증거는 있으나 적용 후 성능 검정이 없다.
+4. 보류: "z-score brake가 즉시 우월" 주장
+  - 반증 근거: 현행 brake 위험은 입증되었으나 대체 규칙의 비교 실험이 없다.
+5. 보류: "Lyapunov-PI로 안정성 보증 완료" 주장
+  - 반증 근거: 구조만 제시되었고 이득영역 계산 및 실험 검증이 없다.
+
+정리: 현재 문서의 개선안은 **수학적 가능성**과 **로그 기반 실증**을 분리하여 서술한다. 실증이 없는 항목은 가설/보류로 유지하며, 채택 판정은 재학습 검정 후에만 수행한다.
+
+### 문헌 기반 근거 매핑 (이론 근거 vs 로그 실증 분리)
+
+아래는 외부 이론의 출처와 본 문서 개선안의 연결 관계를 분리해 기록한다.
+
+1. Two-Time-Scale Update Rule (Heusel et al., NeurIPS 2017)
+  - 연결 개선안: 9, 12
+  - 이론 근거: 서로 다른 시간상수의 업데이트가 안정성 분석의 기본 틀을 제공한다.
+  - 로그 실증 상태: **미완료** (본 문서는 로그 상관과 전이행렬까지만 확인)
+2. Spectral Normalization for GANs (Miyato et al., 2018)
+  - 연결 개선안: 1, 2, 8
+  - 이론 근거: 판별자 Lipschitz 제약과 기울기 스케일 보존의 필요성을 뒷받침한다.
+  - 로그 실증 상태: **부분완료** (V5는 SN 경로를 사용하며, 개입강도-손실 상관을 확인)
+3. CUSUM / Sequential Change Detection (Page, 1954)
+  - 연결 개선안: 6
+  - 이론 근거: 임계 초과의 연속성 조건으로 오탐을 제어하는 통계적 검출 원리.
+  - 로그 실증 상태: **미완료** (현행 brake 위험성만 확인, 대체 규칙 비교 미실행)
+4. Cantelli Inequality (one-sided concentration)
+  - 연결 개선안: 6
+  - 이론 근거: 단측 꼬리확률 상한으로 trigger false positive 상한을 설정 가능.
+  - 로그 실증 상태: **부분완료** (브레이크 과다와 열화 상관 확인, 확률상한 직접추정은 미실행)
+5. Anti-windup PI control (예: Astrom & Rundqwist, 1989)
+  - 연결 개선안: 10, 12
+  - 이론 근거: 포화 시스템에서 적분기 누적을 제한해 회복 지연을 줄이는 고전 제어 원리.
+  - 로그 실증 상태: **부분완료** (브레이크 연속길이-열화 상관 0.966 확인, 제어기 적용 검증 미실행)
+6. Robust scale normalization (MAD 기반)
+  - 연결 개선안: 3, 4
+  - 이론 근거: heavy-tail/noise 하에서 분산 대신 강건한 스케일 추정량 사용.
+  - 로그 실증 상태: **보류** (CIFAR에서는 설명력 상승, MNIST에서는 비일관)
+
+주의: 위 문헌 매핑은 "이론 출처"를 명시한 것이며, 본 저장소의 성능 우월성 주장은 오직 V5 내부 로그 검증값으로만 확정한다.
 

@@ -36,7 +36,9 @@ Deficit-VFLS는 실제 데이터와 생성 데이터의 판별자 로짓 로그-
 ### 🟢 저난이도 (MNIST, Fashion-MNIST 등)
 - **특징:** 판별자가 매우 빠르게 수렴 → 결손값이 자연적으로 낮게 유지될 수 있음
 - **전략:** 최소 개입 (Conservative Intervention)
-- **설정:** `tau=0.2` (기본값 유지 — MNIST P90=0.10으로 자연적으로 하회)
+- **설정(가중치 분리 권장):**
+  - SNGAN: `tau=0.6~1.0` 구간이 평탄하게 동작하며 안정적 성능 유지
+  - DCGAN: VFLS 비활성 baseline 우선(현재 설정에서 VFLS 개입 시 열세 구간 다수)
 - **주의:** SNGAN 등 정적 정규화가 없으면 판별자 포화로 신호 소실 위험
 
 ### 🟡 중난이도 (CIFAR-10, SVHN 등)
@@ -75,7 +77,17 @@ Deficit-VFLS의 핵심은 **"즉각적 붕괴 저지(Fast Up) 및 점진적 정�
 
 ## 6. 향후 작업 (TODO)
 
-- [ ] Fixed-only 정책 기준으로 V4 재현 실험 업데이트
+- [x] V5 Final84 full-run 결과 반영 및 위험 조합 식별
+- [ ] dcgan+mnist 분리 정책 실험 (tau/t_max/k 제한 또는 VFLS 비활성 기본값화)
+- [ ] early_stop 활성화 A/B 실험 (개입 과다 구간 조기 차단)
 - [ ] Label Smoothing 잠금 해제 및 LS+VFLS 시너지 실험
 - [ ] 추가 데이터셋(SVHN, CelebA, Tiny-ImageNet) 베이스라인 수집
 - [ ] SNGAN + LS (VFLS 없이) 대조군 확보로 VFLS 기여도 분리
+
+## 7. V5 로그 기반 운영 권고 (2026-04-03)
+
+- SNGAN+CIFAR-10: `v1_fixed` 계열이 baseline 대비 소폭 우세이며, 과도한 개입 없이 안정적으로 동작
+- SNGAN+MNIST: `tau=0.6~1.0` 구간 성능이 사실상 동률인 평탄 구간으로, 보수적 설정 유지가 유리
+- DCGAN+CIFAR-10: baseline과 VFLS의 차이가 미미하여, 추가 개입 이득은 제한적
+- DCGAN+MNIST: 강개입 구간에서 품질 악화 위험이 높아, 기본 정책은 baseline 또는 제한적 개입으로 운영
+- 공통 원칙: `T` 활성 비율과 브레이크 빈도는 안정성 모니터링 지표로 활용하되, 품질 지표(FID)와 분리해 해석

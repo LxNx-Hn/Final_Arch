@@ -1,13 +1,20 @@
 # V5 Final 인수인계 README
 
-작성일: 2026-04-02
+작성일: 2026-04-03
 대상: 다음 채팅 세션(모델 무관)에서 현재 세션 맥락을 손실 없이 이어서 작업하기 위한 인수인계 문서
 
 ---
 
 ## 1) 한 줄 요약
 
-현재 저장소는 V5 final 실행 체계(1팟 4GPU 샤딩 + 최종 통합 집계 + 한 폴더 회수)까지 정리된 상태이며, 다음 단계는 실제 84-run 결과 수집 및 분석 반영이다.
+현재 저장소는 V5 final 84-run 수집 및 심층 분석까지 완료된 상태이며, 다음 단계는 제어 안정성 개선 실험과 문서/집계 포맷 고도화이다.
+
+### 1-1) V5 로그 감사 요약 (간략)
+
+- 실행 완결성: run 84개 기준 로그/산출물 매칭이 84/84로 확인됨.
+- 로그 구성: `logs.zip`은 run 로그 84개와 운영 로그 7개(shard/aggregate)를 함께 포함함.
+- 파라미터 추적성: 핵심 설정 22개 중 run 단위 파일에서 직접 확인 가능한 항목은 `epochs` 1개.
+- 즉시 개선 우선순위: run_log 설정 스냅샷 저장(P0), run/운영 로그 패키지 분리(P0), 집계 로그에 config hash 유지(P1).
 
 ---
 
@@ -17,6 +24,7 @@
 - 실행 방식(권장): 1팟 4GPU
 - 회수 방식(권장): outputs_vfls_final_benchmark 단일 폴더
 - 압축 파일: RUNPOD_SUITE.zip 최신 재생성 완료
+- 분석 산출물: 결과정리본/V5로그/V5_로그전체_심층분석.md
 - 저장소 정리 상태:
   - RUNPOD_SUITE/configs/shards = final shard 4개만 유지
   - RUNPOD_SUITE/logs = 비어 있음(임시/스모크 로그 정리 완료)
@@ -263,14 +271,15 @@
 1. split_config.py 분할 전략 개선(우선)
   - 순차 분할(개수 기준)에서 크기 기반 균등 분할(est_cost 기준)로 전환
   - shard 생성 시 shard별 est_cost 합계 로그 출력/검증
-2. RunPod에서 V5 final 84-run 실제 실행
-3. outputs_vfls_final_benchmark/final_log.json, RESULTS_SUMMARY.md 회수
-4. 분석 문서 갱신
-   - 결과정리본/버전별_실험기록_정리.md에 V5 행 추가
-  - docs/Final.md의 결과/해석 섹션 업데이트(논문 톤, 최종 결과만 반영)
-5. 비교 프레임 점검
-  - 결과정리본/시행착오 문서에 V5 결과 우선 정리
-  - 이후 baseline vs VFLS vs label smoothing 비교 설계/실행
+2. 집계 포맷 확장
+  - aggregate_outputs.py에 t_mean, t_gt1_ratio, brake_trigger_count 요약 컬럼 추가 검토
+3. 안정성 개선 실험
+  - dcgan+mnist 조합에서 T 과개입 완화 실험(t_max/k/tau 분리 또는 early_stop 활성화 A/B)
+4. 문서 유지보수
+  - 결과정리본/버전별_실험기록_정리.md, 결과정리본/VFLS_evolution.md, docs/parameter_tuning_guide.md를 동일 기준으로 동기화 유지
+  - docs/Final.md는 사용자 확정 전까지 보류
+5. 비교 프레임 확장
+  - baseline vs VFLS vs label smoothing 3축 비교 설계 및 실험 계획 확정
 6. 필요 시 경량 결과 패키징
    - fid_samples 정리 후 package_results.sh 사용
 
@@ -293,8 +302,8 @@
 ## 12) 결정 완료 사항 (사용자 확정)
 
 1. docs/Final.md는 논문 톤으로 유지하며, 시행착오 결과 없이 최종 결과만 반영한다.
-2. 최신 결과가 나오면 docs/Final.md를 즉시 동기화한다.
-3. V5 결과는 우선 결과정리본/시행착오 문서에 분리 정리하고, 이후 label smoothing 비교 실험까지 확장한다.
+2. docs/Final.md 동기화는 사용자 최종 선택 이후에 진행한다.
+3. V5 결과는 결과정리본/V5로그/V5_로그전체_심층분석.md에 우선 정리하고, 이후 label smoothing 비교 실험까지 확장한다.
 4. 최종 본문 비교 프레임은 baseline vs VFLS vs label smoothing 중심으로 구성한다.
 5. 운영 문서는 1팟 4GPU 경로만 유지한다(멀티팟 문서 미유지).
 6. 인수인계 문서 파일명은 `HANDOVER_README_V5.md`를 유지한다.
@@ -312,6 +321,7 @@
 4. RUNPOD_SUITE/scripts/run_final.sh
 5. 결과정리본/VFLS_evolution.md
 6. 결과정리본/버전별_실험기록_정리.md
-7. docs/Final.md
+7. 결과정리본/V5로그/V5_로그전체_심층분석.md
+8. docs/parameter_tuning_guide.md
 
 이 순서로 읽으면 이번 세션을 거의 그대로 이어받아 작업할 수 있다.
